@@ -6274,9 +6274,7 @@ impl Render for ChatApp {
         // its resize edges already come from the kit's root view. On macOS the
         // native bar is transparent and ours, in the theme's colours, takes
         // its place (Windows colours its native bar: `sync_title_bar`).
-        let client_decorated =
-            cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
-        if cfg!(target_os = "macos") || client_decorated {
+        if super::draws_title_bar(window) {
             let title = div().secondary_size().child(crate::desktop::window_title());
             return v_flex()
                 .size_full()

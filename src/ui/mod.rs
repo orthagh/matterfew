@@ -140,11 +140,26 @@ const PROFILE_CARD_HEIGHT: f32 = 390.;
 
 /// Coin de la carte : au point du clic, sans sortir de la fenêtre.
 fn card_origin(at: Point<Pixels>, window: &Window) -> Point<Pixels> {
-    let size = window.viewport_size();
+    let (at, size) = content_point(at, window);
     // Un peu à droite du clic, pour laisser voir ce qu'on a cliqué.
     let x = (at.x + px(14.)).min(size.width - px(PROFILE_CARD_WIDTH + 12.)).max(px(8.));
     let y = at.y.min(size.height - px(PROFILE_CARD_HEIGHT)).max(px(8.));
     point(x, y)
+}
+
+/// Whether the application draws the window's title bar itself: macOS (the
+/// native bar is transparent) and client-decorated Linux.
+pub(crate) fn draws_title_bar(window: &Window) -> bool {
+    cfg!(target_os = "macos")
+        || (cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. }))
+}
+
+/// A point of the window, and the size of the content below our title bar, in
+/// the content's coordinates (where menus and cards are placed).
+fn content_point(at: Point<Pixels>, window: &Window) -> (Point<Pixels>, Size<Pixels>) {
+    let top = if draws_title_bar(window) { gpui_kit::component::TITLE_BAR_HEIGHT } else { px(0.) };
+    let viewport = window.viewport_size();
+    (point(at.x, at.y - top), size(viewport.width, viewport.height - top))
 }
 
 /// Nombre de membres d'une équipe et droit de la modifier.
@@ -1970,7 +1985,7 @@ impl ChatApp {
         if !["https://", "http://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
             return;
         }
-        let size = window.viewport_size();
+        let (at, size) = content_point(at, window);
         let at = point(
             at.x.min(size.width - px(LINK_MENU_WIDTH + 8.)).max(px(8.)),
             at.y.min(size.height - px(96.)).max(px(8.)),

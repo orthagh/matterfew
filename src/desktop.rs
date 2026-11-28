@@ -302,10 +302,10 @@ mod windows_impl {
     /// sRGB bytes.
     pub fn set_title_bar(hwnd: isize, bg: [u8; 3], fg: [u8; 3], dark: bool) {
         use windows::Win32::Foundation::COLORREF;
-        use windows::core::BOOL;
         use windows::Win32::Graphics::Dwm::{
             DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
         };
+        use windows::core::BOOL;
         let colorref = |[r, g, b]: [u8; 3]| COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
         let hwnd = to_hwnd(hwnd);
         unsafe {
