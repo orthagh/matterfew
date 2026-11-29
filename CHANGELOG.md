@@ -12,6 +12,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Changed
 
+- Editing a message puts the caret at the end of its text instead of the
+  start.
 - The window's title bar takes the colours of the Mattermost theme: the
   native bar is coloured on Windows 11 (light or dark on Windows 10), and
   macOS gets a bar drawn in the theme with the traffic lights over it.

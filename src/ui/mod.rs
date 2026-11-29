@@ -3684,7 +3684,10 @@ impl ChatApp {
         self.editing = Some((pane, post_id));
         let state = self.composer_for(pane);
         state.update(cx, |s, cx| {
+            let end = text.len();
             s.set_value(text, window, cx);
+            // The caret goes after the text, where one goes on writing.
+            s.set_selected_range(end..end, cx);
             s.focus(window, cx);
         });
         cx.notify();

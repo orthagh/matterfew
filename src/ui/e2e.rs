@@ -185,6 +185,7 @@ fn e2e_fleche_haut_modifie_son_dernier_message() {
     w.1.read(|a, cx| {
         assert!(a.editing.is_some(), "modification commencée");
         assert_eq!(a.composer.read(cx).value().to_string(), mine);
+        assert_eq!(a.composer.read(cx).cursor(), mine.len(), "curseur après le texte");
     });
 }
 
