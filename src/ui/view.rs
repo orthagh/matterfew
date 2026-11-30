@@ -6568,8 +6568,8 @@ fn emoji_resolver(
 ) -> impl Fn(&SharedUri) -> ImageSource + Send + Sync + 'static {
     move |uri: &SharedUri| {
         if let Some(address) = uri.strip_prefix(emoji::TWEMOJI_SCHEME) {
-            let (hex, size) = address.split_once('@').unwrap_or((address, "20"));
-            let image = twemoji_image(&emoji::from_hex(hex), size.parse().unwrap_or(20.));
+            let (hex, size) = emoji_address(address);
+            let image = twemoji_image(&emoji::from_hex(hex), size);
             return ImageSource::Image(image.unwrap_or_else(transparent_pixel));
         }
         match uri.strip_prefix(markdown::CUSTOM_EMOJI_SCHEME) {
@@ -6581,6 +6581,15 @@ fn emoji_resolver(
             None => ImageSource::Resource(Resource::Uri(uri.clone())),
         }
     }
+}
+
+/// Code points and size of a Twemoji address (`1f600@20`). The address may
+/// come from the text of a message: its size is kept within what the app
+/// itself asks for, so that nobody can have a huge bitmap made.
+fn emoji_address(address: &str) -> (&str, f32) {
+    let (hex, size) = address.split_once('@').unwrap_or((address, ""));
+    let size = size.parse::<f32>().ok().filter(|size| size.is_finite()).unwrap_or(20.);
+    (hex, size.clamp(8., 64.))
 }
 
 /// Display scale of the window, kept for the images drawn at their exact size.
@@ -6605,7 +6614,8 @@ fn twemoji_image(glyph: &str, size: f32) -> Option<Arc<Image>> {
     /// By emoji and by width in screen pixels.
     type Cache = std::sync::Mutex<HashMap<(String, u32), Arc<Image>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    let device = (size * display_scale()).round().max(1.) as u32;
+    // Bounded whatever the caller asks: the bitmap and the cache stay small.
+    let device = ((size * display_scale()).round() as u32).clamp(1, 256);
     let key = (glyph.to_string(), device);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(image) = cache.lock().ok()?.get(&key) {
@@ -7042,6 +7052,18 @@ fn badge_colors(name: &str, surface: Hsla) -> (Hsla, Hsla) {
 mod badge_tests {
     use super::{FileInfo, badge_color, badge_colors, justify_rows};
     use gpui_kit::hsla;
+
+    #[test]
+    fn an_emoji_size_from_a_message_is_bounded() {
+        assert_eq!(super::emoji_address("1f600@20"), ("1f600", 20.));
+        assert_eq!(super::emoji_address("1f600-fe0f@34"), ("1f600-fe0f", 34.));
+        assert_eq!(super::emoji_address("1f600"), ("1f600", 20.));
+        assert_eq!(super::emoji_address("1f600@99999999"), ("1f600", 64.));
+        assert_eq!(super::emoji_address("1f600@-5"), ("1f600", 8.));
+        for odd in ["1f600@nan", "1f600@inf", "1f600@", "1f600@big"] {
+            assert_eq!(super::emoji_address(odd), ("1f600", 20.), "{odd}");
+        }
+    }
 
     #[test]
     fn an_emoji_drawing_is_sized_for_the_screen() {
