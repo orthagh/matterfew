@@ -1323,6 +1323,27 @@ impl ChatApp {
             Pane::Channel => "c",
             Pane::Thread => "t",
         };
+        // The day, and the "new messages" line before the first unread one.
+        let separated = |row: AnyElement| -> AnyElement {
+            if new_day || first_new {
+                v_flex()
+                    .w_full()
+                    .when(new_day, |el| el.child(date_separator(post.create_at, gutter, &p)))
+                    .when(first_new, |el| el.child(new_messages_separator(gutter, &p)))
+                    .child(row)
+                    .into_any_element()
+            } else {
+                row
+            }
+        };
+        // Someone joined or left, a header changed: no one's speech.
+        if post.is_system() && !ephemeral {
+            // Notifications and system messages make one quiet run: no gap
+            // between a line of one kind and a line of the other.
+            let quiet = |p: &Post| p.kind != "system_ephemeral" && (p.is_system() || self.bot_identity(p).is_some());
+            let follows = !new_day && !first_new && prev.is_some_and(quiet);
+            return separated(self.render_system_line(post, prefix, follows, gutter));
+        }
         let key = |what: &str| SharedString::from(format!("{prefix}-{what}-{}", post.id));
         let group = key("g");
         let being_edited = self.editing.as_ref().is_some_and(|(p, id)| *p == pane && *id == post.id);
@@ -1352,6 +1373,13 @@ impl ChatApp {
                     && bot_key(n) == my_key
             });
         let bot_block = my_key.is_some();
+        // A system line right after a notification continues its run.
+        let then_system = next.is_some_and(|n| {
+            n.is_system()
+                && n.kind != "system_ephemeral"
+                && day_of(n.create_at) == day_of(post.create_at)
+                && !(pane == Pane::Channel && self.first_new_index() == Some(ix + 1))
+        });
         let compact = compact || run_prev;
         let header = h_flex()
             .gap_2()
@@ -1412,14 +1440,7 @@ impl ChatApp {
                 )
             });
 
-        let body: AnyElement = if post.is_system() && !ephemeral {
-            div()
-                .italic()
-                .body_size()
-                .text_color(p.muted())
-                .child(markdown::plain_text(&post.message))
-                .into_any_element()
-        } else if post.message.trim().is_empty() {
+        let body: AnyElement = if post.message.trim().is_empty() {
             div().into_any_element()
         } else {
             div()
@@ -1750,7 +1771,7 @@ impl ChatApp {
             })
             // Room for the chip that names the message a lone reply answers.
             .when(lone_reply, |el| el.pt(px(gap_top + 30.)))
-            .when(!(bot_block && run_next), |el| el.pb_1())
+            .when(!(bot_block && (run_next || then_system)), |el| el.pb_1())
             .when(run_end, |el| el.pb(px(gap_bottom + 6.)))
             .when(mine && !highlighted && !inset, |el| el.bg(p.button_bg.opacity(0.05)))
             .when(highlighted && !inset, |el| el.bg(p.mention_highlight_bg.opacity(0.18)))
@@ -1986,17 +2007,43 @@ impl ChatApp {
             )
             .children(toolbar);
 
-        // Ligne « Nouveaux messages » avant le premier message non lu.
-        if new_day || first_new {
-            v_flex()
-                .w_full()
-                .when(new_day, |el| el.child(date_separator(post.create_at, gutter, &p)))
-                .when(first_new, |el| el.child(new_messages_separator(gutter, &p)))
-                .child(row)
-                .into_any_element()
-        } else {
-            row.into_any_element()
-        }
+        separated(row.into_any_element())
+    }
+
+    /// A system message: a light line in the manner of a notification, with
+    /// neither avatar nor name. `follows`: it comes right after another one.
+    fn render_system_line(&self, post: &Post, prefix: &str, follows: bool, gutter: f32) -> AnyElement {
+        let p = self.palette;
+        let text = markdown::plain_text(&post.message);
+        h_flex()
+            .id(SharedString::from(format!("{prefix}-post-{}", post.id)))
+            .role(Role::Article)
+            .aria_label(format!("{}, {}", text, format_time(post.create_at)))
+            .w_full()
+            .items_start()
+            .gap_3()
+            .px(px(gutter))
+            .when(!follows, |el| el.pt_2())
+            // The column of the avatars stays empty.
+            .child(div().w(px(AVATAR)).flex_none())
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(BOT_LINE))
+                    .py_1()
+                    .gap_2()
+                    .child(div().flex_none().w(px(3.)).h(px(14.)).rounded(px(2.)).bg(p.muted().opacity(0.45)))
+                    .child(div().min_w_0().secondary_size().text_color(p.muted()).child(text))
+                    .child(
+                        div()
+                            .flex_none()
+                            .caption_size()
+                            .text_color(p.muted().opacity(0.75))
+                            .child(format_hour(post.create_at)),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Characters of a notification line that fit in the actual width of the

@@ -20,6 +20,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Changed
 
+- System messages (someone joined or left, a header changed) are a light
+  line in the manner of notifications, without avatar or name.
 - The team bar is always shown, even with a single team.
 
 - Editing a message puts the caret at the end of its text instead of the
