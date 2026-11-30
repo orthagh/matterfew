@@ -1309,3 +1309,21 @@ fn adding_a_server_opens_the_login_screen_without_signing_out() {
         assert!(a.servers.is_empty());
     });
 }
+
+#[test]
+fn a_linked_channel_just_joined_opens_with_its_name() {
+    let mut w = demo_app();
+    let team_id = w.1.read(|a, _| a.team_id.clone().expect("a team"));
+    let channel: crate::api::Channel = serde_json::from_value(
+        serde_json::json!({"id": "fresh", "type": "O", "name": "created-today", "display_name": "Created today"}),
+    )
+    .unwrap();
+    w.1.update(|a, window, cx| {
+        a.on_event(crate::backend::Event::OpenChannel { team_id, channel }, window, cx);
+        // On screen, known by its name, and listed once in the sidebar.
+        assert_eq!(a.channel_id.as_deref(), Some("fresh"));
+        assert_eq!(a.channel_title(&a.channels["fresh"].channel), "Created today");
+        let listed = a.categories.iter().filter(|c| c.channel_ids.iter().any(|id| id == "fresh")).count();
+        assert_eq!(listed, 1);
+    });
+}

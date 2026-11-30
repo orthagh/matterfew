@@ -538,10 +538,11 @@ pub enum Event {
     ChannelCreated(Channel),
     /// Message à ouvrir (lien permanent).
     JumpTo(Post),
-    /// Canal à ouvrir, éventuellement dans une autre équipe.
+    /// A channel to open, possibly in another team. It comes whole: the user
+    /// may have joined it just now, by following a link to it.
     OpenChannel {
         team_id: String,
-        channel_id: String,
+        channel: Channel,
     },
     /// Information à afficher brièvement (invitations envoyées…).
     Notice(String),
@@ -1337,7 +1338,12 @@ async fn handle(cmd: Command, ctx: &Ctx) -> Result<()> {
         Command::OpenChannelLink { team_name, channel_name } => {
             let team = client.team_by_name(&team_name).await?;
             let channel = client.channel_by_name(&team.id, &channel_name).await?;
-            ctx.emit(Event::OpenChannel { team_id: team.id, channel_id: channel.id }).await;
+            // Like the web client: following a link to a public channel joins
+            // it. The server leaves an existing member as they are.
+            if channel.kind == "O" {
+                client.add_channel_member(&channel.id, &ctx.me_id).await?;
+            }
+            ctx.emit(Event::OpenChannel { team_id: team.id, channel }).await;
         }
         Command::FollowThread { team_id, root_id, follow } => {
             client.set_thread_following(&ctx.me_id, &team_id, &root_id, follow).await?;

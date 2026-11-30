@@ -3981,25 +3981,18 @@ impl ChatApp {
                 if matches!(self.dialog, Some(view::dialogs::Dialog::Browse(_))) {
                     self.dialog = None;
                 }
-                self.channels.entry(id.clone()).or_insert(ChannelState {
-                    channel,
-                    unread_messages: false,
-                    mentions: 0,
-                    muted: false,
-                    notify: Default::default(),
-                });
-                if let Some(c) = self.categories.iter_mut().find(|c| c.kind == "channels")
-                    && !c.channel_ids.contains(&id)
-                {
-                    c.channel_ids.insert(0, id.clone());
-                }
+                self.add_joined_channel(channel);
                 self.select_channel(id, cx);
                 self.focus_composer(window, cx);
             }
             Event::Notice(text) => self.flash(text, cx),
             Event::JumpTo(post) => self.jump_to_post(post, window, cx),
-            Event::OpenChannel { team_id, channel_id } => {
+            Event::OpenChannel { team_id, channel } => {
+                let channel_id = channel.id.clone();
                 if self.team_id.as_deref() == Some(team_id.as_str()) {
+                    // Joined by following a link to it: it takes its place
+                    // in the list, or it would open without a name.
+                    self.add_joined_channel(channel);
                     self.select_channel(channel_id, cx);
                     self.focus_composer(window, cx);
                 } else {
@@ -4513,6 +4506,24 @@ impl ChatApp {
             }
         }
         cx.notify();
+    }
+
+    /// Puts a channel the user has just joined in the list, at the top of
+    /// "Channels". A channel already there is left as it is.
+    fn add_joined_channel(&mut self, channel: Channel) {
+        let id = channel.id.clone();
+        self.channels.entry(id.clone()).or_insert(ChannelState {
+            channel,
+            unread_messages: false,
+            mentions: 0,
+            muted: false,
+            notify: Default::default(),
+        });
+        // Not twice: it may already sit in a category of the user's own.
+        let listed = self.categories.iter().any(|c| c.channel_ids.contains(&id));
+        if !listed && let Some(c) = self.categories.iter_mut().find(|c| c.kind == "channels") {
+            c.channel_ids.insert(0, id);
+        }
     }
 
     /// A channel that may have joined the user's list. In the team on screen,

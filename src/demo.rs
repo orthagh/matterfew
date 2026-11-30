@@ -1157,7 +1157,7 @@ fn handle(cmd: Command, demo: &mut Demo, send: &impl Fn(Event)) {
         }
         Command::OpenChannelLink { channel_name, .. } => {
             if let Some(c) = demo.channels.iter().find(|c| c.name == channel_name) {
-                send(Event::OpenChannel { team_id: "t1".into(), channel_id: c.id.clone() });
+                send(Event::OpenChannel { team_id: "t1".into(), channel: c.clone() });
             }
         }
         Command::FollowThread { .. } => {}
