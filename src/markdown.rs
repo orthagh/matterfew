@@ -292,7 +292,8 @@ fn push_with_emojis(out: &mut String, text: &str, emoji_size: u32) {
     for (part, is_emoji) in emoji::split_emojis(text) {
         if is_emoji {
             out.push_str(&format!(
-                r#"<img src="{}{}" alt="{part}" width="{emoji_size}" height="{emoji_size}" />"#,
+                // The size goes with the address: the image is drawn for it.
+                r#"<img src="{}{}@{emoji_size}" alt="{part}" width="{emoji_size}" height="{emoji_size}" />"#,
                 emoji::TWEMOJI_SCHEME,
                 emoji::to_hex(part)
             ));
@@ -530,7 +531,7 @@ mod tests {
     fn emojis_outside_code_only() {
         assert_eq!(
             prepare("bravo :tada: !"),
-            r#"bravo <img src="mm-twemoji:1f389" alt="🎉" width="20" height="20" /> !"#
+            r#"bravo <img src="mm-twemoji:1f389@20" alt="🎉" width="20" height="20" /> !"#
         );
         assert_eq!(prepare("`:tada:`"), "`:tada:`");
         assert_eq!(prepare("```\n:tada:\n```"), "```\n:tada:\n```");

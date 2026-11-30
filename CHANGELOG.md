@@ -28,6 +28,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- Emojis are drawn at the size they are shown at: their curves no longer come
+  out jagged, which a dark theme made obvious.
 - The channel name in the header is no longer cut short next to the search
   field: the field narrows first, and becomes a magnifier button when the
   column is too narrow for it.

@@ -6356,6 +6356,7 @@ impl Render for ChatApp {
             self.file_drag = None;
         }
         self.scale = window.scale_factor();
+        DISPLAY_SCALE.store(self.scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.viewport_w = window.viewport_size().width / px(1.);
         self.viewport_h = window.viewport_size().height / px(1.);
         // Fenêtre fermée : son champ n'est plus affiché, le focus revient à
@@ -6566,8 +6567,10 @@ fn emoji_resolver(
     emojis: Arc<HashMap<String, Arc<Image>>>,
 ) -> impl Fn(&SharedUri) -> ImageSource + Send + Sync + 'static {
     move |uri: &SharedUri| {
-        if let Some(hex) = uri.strip_prefix(emoji::TWEMOJI_SCHEME) {
-            return ImageSource::Image(twemoji_image(&emoji::from_hex(hex)).unwrap_or_else(transparent_pixel));
+        if let Some(address) = uri.strip_prefix(emoji::TWEMOJI_SCHEME) {
+            let (hex, size) = address.split_once('@').unwrap_or((address, "20"));
+            let image = twemoji_image(&emoji::from_hex(hex), size.parse().unwrap_or(20.));
+            return ImageSource::Image(image.unwrap_or_else(transparent_pixel));
         }
         match uri.strip_prefix(markdown::CUSTOM_EMOJI_SCHEME) {
             Some(name) => match emojis.get(name) {
@@ -6580,23 +6583,50 @@ fn emoji_resolver(
     }
 }
 
-/// Image Twemoji d'un emoji (SVG intégré à l'application), gardée en mémoire.
-fn twemoji_image(glyph: &str) -> Option<Arc<Image>> {
-    use std::sync::Mutex;
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
+/// Display scale of the window, kept for the images drawn at their exact size.
+static DISPLAY_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn display_scale() -> f32 {
+    match f32::from_bits(DISPLAY_SCALE.load(std::sync::atomic::Ordering::Relaxed)) {
+        scale if scale > 0. => scale,
+        _ => 1.,
+    }
+}
+
+/// Twemoji image of an emoji (an SVG embedded in the application), made for
+/// `size` logical pixels and kept in memory.
+///
+/// GPUI turns an SVG image into a bitmap at a fixed multiple of the drawing's
+/// own size, whatever size it is then shown at, and the screen shrinks that
+/// bitmap with a single sample per pixel: from 72 px down to 24, curves came
+/// out jagged, which a dark background made obvious. The drawing is given
+/// the size that makes the bitmap land on the screen's own pixels.
+fn twemoji_image(glyph: &str, size: f32) -> Option<Arc<Image>> {
+    /// By emoji and by width in screen pixels.
+    type Cache = std::sync::Mutex<HashMap<(String, u32), Arc<Image>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let device = (size * display_scale()).round().max(1.) as u32;
+    let key = (glyph.to_string(), device);
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(image) = cache.lock().ok()?.get(glyph) {
+    if let Some(image) = cache.lock().ok()?.get(&key) {
         return Some(image.clone());
     }
-    let svg = emoji::twemoji_svg(glyph)?;
-    let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.as_bytes().to_vec()));
-    cache.lock().ok()?.insert(glyph.to_string(), image.clone());
+    let image =
+        Arc::new(Image::from_bytes(ImageFormat::Svg, sized_svg(emoji::twemoji_svg(glyph)?, device).into_bytes()));
+    cache.lock().ok()?.insert(key, image.clone());
     Some(image)
+}
+
+/// The drawing, told its own size so that GPUI's bitmap of it is `device`
+/// pixels wide.
+fn sized_svg(svg: &str, device: u32) -> String {
+    let side = device as f32 / SMOOTH_SVG_SCALE_FACTOR;
+    svg.replacen("<svg ", &format!(r#"<svg width="{side}" height="{side}" "#), 1)
 }
 
 /// Emoji dessiné en Twemoji, sinon avec la police du système.
 fn emoji_face(glyph: &str, size: f32) -> AnyElement {
-    match twemoji_image(glyph) {
+    match twemoji_image(glyph, size) {
         Some(image) => img(image).size(px(size)).flex_none().into_any_element(),
         None => div().text_size(px(size * 0.9)).child(glyph.to_string()).into_any_element(),
     }
@@ -7012,6 +7042,16 @@ fn badge_colors(name: &str, surface: Hsla) -> (Hsla, Hsla) {
 mod badge_tests {
     use super::{FileInfo, badge_color, badge_colors, justify_rows};
     use gpui_kit::hsla;
+
+    #[test]
+    fn an_emoji_drawing_is_sized_for_the_screen() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><circle r="18"/></svg>"#;
+        // GPUI doubles the drawing's size: half of 24 gives a 24 px bitmap.
+        let sized = super::sized_svg(svg, 24);
+        assert!(sized.starts_with(r#"<svg width="12" height="12" xmlns"#), "{sized}");
+        assert!(sized.ends_with(r#"viewBox="0 0 36 36"><circle r="18"/></svg>"#));
+        assert!(super::sized_svg(svg, 25).contains(r#"width="12.5""#));
+    }
 
     #[test]
     fn a_server_is_named_by_its_host() {

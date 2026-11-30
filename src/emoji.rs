@@ -1,6 +1,7 @@
 //! Conversion des codes emoji Mattermost (`:smile:`) en caractères Unicode.
 
-/// Préfixe des images Twemoji dans le Markdown préparé (`mm-twemoji:1f600`).
+/// Préfixe des images Twemoji dans le Markdown préparé (`mm-twemoji:1f600@20`,
+/// the code points then the size the image is shown at).
 pub const TWEMOJI_SCHEME: &str = "mm-twemoji:";
 
 /// Emoji pour un nom Mattermost. Les noms de Mattermost ne suivent pas tous
