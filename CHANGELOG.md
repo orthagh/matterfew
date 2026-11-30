@@ -10,6 +10,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
 ### Added
 
 - Right-click an attached image to copy it or save it; the viewer has a
@@ -23,7 +25,6 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - System messages (someone joined or left, a header changed) are a light
   line in the manner of notifications, without avatar or name.
 - The team bar is always shown, even with a single team.
-
 - Editing a message puts the caret at the end of its text instead of the
   start.
 - The window's title bar takes the colours of the Mattermost theme: the
