@@ -294,6 +294,8 @@ pub struct ChatApp {
     /// Identifiants en attente d'enregistrement (après connexion réussie).
     pending_credentials: Option<(String, String, AuthKind)>,
     server_url: Option<String>,
+    /// The servers the user is signed in to, the one on screen included.
+    servers: Vec<credentials::Server>,
     /// Jeton et type de la connexion active (pour fermer la session).
     active_auth: Option<(String, AuthKind)>,
 
@@ -784,6 +786,7 @@ impl ChatApp {
             commands: None,
             pending_credentials: None,
             server_url: None,
+            servers: Vec::new(),
             active_auth: None,
             me: None,
             teams: Vec::new(),
@@ -932,8 +935,11 @@ impl ChatApp {
         this.start_update_checks(cx);
         if launch == Launch::Demo || std::env::args().any(|a| a == "--demo") {
             this.start_demo(window, cx);
-        } else if let Some((url, token, kind)) = auto.filter(|_| !std::env::args().any(|a| a == "--login")) {
-            this.connect_with(url, token, kind, window, cx);
+        } else {
+            this.servers = credentials::signed_in();
+            if let Some((url, token, kind)) = auto.filter(|_| !std::env::args().any(|a| a == "--login")) {
+                this.connect_with(url, token, kind, window, cx);
+            }
         }
         this
     }
@@ -1270,6 +1276,17 @@ impl ChatApp {
                 sso::clear_webview_data();
             }
         }
+        let demo = self.demo;
+        self.reset_session(window, cx);
+        if !demo {
+            self.servers = credentials::signed_in();
+        }
+    }
+
+    /// Leaves the server on screen for the login screen, without signing out
+    /// of it: the token, the session on the server and the cache all stay.
+    /// Dropping the command channel stops the backend and its WebSocket.
+    fn reset_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_auth = None;
         self.demo = false;
         self.commands = None;
@@ -1295,6 +1312,49 @@ impl ChatApp {
         self.error = None;
         self.scroller.update(cx, |s, cx| s.reset(0, cx));
         self.token_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.side = None;
+        self.cache_dir = None;
+        self.team_unreads.clear();
+        self.team_icons.clear();
+        self.members.clear();
+        cx.notify();
+    }
+
+    /// Opens the login screen to sign in to one more server. The server on
+    /// screen stays signed in, and is listed there to come back to.
+    pub(crate) fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_session(window, cx);
+        self.url_input.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+
+    /// Shows another server the user is signed in to.
+    pub(crate) fn switch_server(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.login_busy.is_some() || self.screen == Screen::Connecting {
+            return;
+        }
+        let saved = credentials::load_server(&url);
+        self.reset_session(window, cx);
+        match saved {
+            Some(saved) => self.connect_with(saved.server_url, saved.token, saved.kind, window, cx),
+            // Its token is gone: the user signs in again.
+            None => self.url_input.update(cx, |s, cx| s.set_value(url, window, cx)),
+        }
+    }
+
+    /// Signs out of a server that is not on screen.
+    pub(crate) fn forget_server(&mut self, url: String, cx: &mut Context<Self>) {
+        if let Some(saved) = credentials::load_server(&url)
+            && saved.kind == AuthKind::Session
+        {
+            let url = url.clone();
+            std::thread::spawn(move || {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    rt.block_on(crate::api::logout(&url, &saved.token));
+                }
+            });
+        }
+        credentials::forget(&url);
+        self.servers = credentials::signed_in();
         cx.notify();
     }
 
@@ -3751,10 +3811,11 @@ impl ChatApp {
                 self.raw_prefs = prefs;
                 self.crt = collapsed_threads_enabled(&self.server_config, &self.raw_prefs);
                 self.send(Command::SetCollapsedThreads(self.crt));
-                if let Some((url, token, kind)) = self.pending_credentials.take()
-                    && let Err(err) = credentials::save(&url, &token, kind)
-                {
-                    eprintln!("connexion non mémorisée : {err:#}");
+                if let Some((url, token, kind)) = self.pending_credentials.take() {
+                    if let Err(err) = credentials::save(&url, &token, kind) {
+                        eprintln!("connexion non mémorisée : {err:#}");
+                    }
+                    self.servers = credentials::signed_in();
                 }
                 self.users.insert(me.id.clone(), me.clone());
                 self.me = Some(me);

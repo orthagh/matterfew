@@ -182,6 +182,32 @@ impl ChatApp {
                 .into_any_element()
         };
 
+        // The servers the user is signed in to: one click shows one again.
+        let known: Vec<AnyElement> = self
+            .servers
+            .iter()
+            .map(|server| {
+                let url = server.server_url.clone();
+                h_flex()
+                    .id(SharedString::from(format!("known-{}", server.server_url)))
+                    .role(Role::Button)
+                    .h(px(38.))
+                    .px_3()
+                    .gap_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.border())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover()))
+                    .secondary_size()
+                    .font_semibold()
+                    .child(Icon::new(IconName::LogIn).size(px(15.)).text_color(p.muted()))
+                    .child(div().flex_1().truncate().child(server_host(&server.server_url)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.switch_server(url.clone(), window, cx)))
+                    .into_any_element()
+            })
+            .collect();
+
         v_flex()
             .size_full()
             .items_center()
@@ -206,6 +232,11 @@ impl ChatApp {
                     .text_color(p.center_color)
                     .shadow_lg()
                     .child(div().text_2xl().font_bold().title_font().child(t!("sso.window_title")))
+                    .when(!known.is_empty(), |el| {
+                        el.child(label(t!("servers.signed_in").into()))
+                            .children(known)
+                            .child(separator(t!("servers.or_another").into()))
+                    })
                     .child(label(t!("login.server").into()))
                     .child(Input::new(&self.url_input))
                     .child(
@@ -248,14 +279,90 @@ impl ChatApp {
     // Barre des équipes et barre latérale
     // ------------------------------------------------------------------
 
-    fn render_team_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.teams.len() < 2 {
-            return None;
-        }
+    /// Another server the user is signed in to: a click shows it, a right
+    /// click offers to sign out of it.
+    fn render_server_tile(&self, server: &crate::credentials::Server, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let host = server_host(&server.server_url);
+        let initials: String = host.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
+        let (url, forgotten) = (server.server_url.clone(), server.server_url.clone());
+        let entity = cx.entity();
+        let name: SharedString = host.clone().into();
+        div()
+            .id(SharedString::from(format!("server-{}", server.server_url)))
+            .role(Role::Button)
+            .aria_label(t!("servers.switch", host = host).to_string())
+            .flex_none()
+            .size(px(44.))
+            .p(px(5.))
+            .cursor_pointer()
+            .opacity(0.7)
+            .hover(|s| s.opacity(1.))
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_dashed()
+                    .border_color(p.sidebar_text.opacity(0.45))
+                    .text_color(p.sidebar_text)
+                    .secondary_size()
+                    .font_bold()
+                    .child(initials),
+            )
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, window, cx| this.switch_server(url.clone(), window, cx)))
+            .context_menu(move |menu, _, _| {
+                let (entity, url) = (entity.clone(), forgotten.clone());
+                menu.item(
+                    PopupMenuItem::new(t!("servers.forget"))
+                        .icon(Icon::new(IconName::LogOut))
+                        .on_click(move |_, _, cx| entity.update(cx, |this, cx| this.forget_server(url.clone(), cx))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_team_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let current = self.team_id.clone();
         let tb = p.sidebar_bg;
-        Some(
+        let others: Vec<AnyElement> = self
+            .servers
+            .iter()
+            .filter(|server| Some(&server.server_url) != self.server_url.as_ref())
+            .map(|server| self.render_server_tile(server, cx))
+            .collect();
+        // Under the teams: one more team, or one more server.
+        let add_button = {
+            let entity = cx.entity();
+            Button::new("team-bar-add")
+                .icon(Icon::new(IconName::Plus).size(px(20.)).text_color(p.sidebar_text))
+                .rounded(px(12.))
+                .with_size(px(40.))
+                .ghost()
+                .bg(p.sidebar_text.opacity(0.1))
+                .accessibility_label(t!("servers.add_tooltip"))
+                .tooltip(t!("servers.add_tooltip"))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                    let (join, add) = (entity.clone(), entity.clone());
+                    menu.min_w(px(240.))
+                        .item(
+                            PopupMenuItem::new(t!("servers.join_team"))
+                                .icon(Icon::new(IconName::Users))
+                                .on_click(move |_, _, cx| join.update(cx, |this, cx| this.open_join_team(cx))),
+                        )
+                        .item(
+                            PopupMenuItem::new(t!("servers.add"))
+                                .icon(Icon::new(IconName::Link))
+                                .on_click(move |_, window, cx| add.update(cx, |this, cx| this.add_server(window, cx))),
+                        )
+                })
+        };
+        {
             v_flex()
                 .w(px(TEAM_BAR_WIDTH))
                 .h_full()
@@ -383,8 +490,12 @@ impl ChatApp {
                             .bg(p.sidebar_text)
                     });
                     div().relative().w_full().flex().justify_center().children(pill).child(tile)
-                })),
-        )
+                }))
+                .when(!others.is_empty(), |el| {
+                    el.child(div().flex_none().w(px(24.)).h(px(1.)).bg(p.border())).children(others)
+                })
+                .child(add_button)
+        }
     }
 
     pub(super) fn sidebar_sections(&self) -> Vec<Section> {
@@ -1891,11 +2002,7 @@ impl ChatApp {
         match pane {
             Pane::Thread => self.right_panel_width(),
             Pane::Channel => {
-                let sidebar = if w < super::NARROW_SIDEBAR {
-                    0.
-                } else {
-                    self.settings.sidebar_width + if self.teams.len() > 1 { TEAM_BAR_WIDTH } else { 0. }
-                };
+                let sidebar = if w < super::NARROW_SIDEBAR { 0. } else { self.settings.sidebar_width + TEAM_BAR_WIDTH };
                 let right = if w < super::NARROW_PANELS {
                     0.
                 } else if self.thread.is_some() || self.side.is_some() {
@@ -3271,11 +3378,9 @@ impl ChatApp {
         });
         let drawer_el = drawer.map(|d| {
             let content: AnyElement = match d {
-                super::Drawer::Channels => h_flex()
-                    .h_full()
-                    .children(self.render_team_bar(cx))
-                    .child(self.render_sidebar(cx))
-                    .into_any_element(),
+                super::Drawer::Channels => {
+                    h_flex().h_full().child(self.render_team_bar(cx)).child(self.render_sidebar(cx)).into_any_element()
+                }
                 super::Drawer::Members => {
                     div().h_full().bg(p.center_bg).children(self.render_members_panel(true, cx)).into_any_element()
                 }
@@ -3310,7 +3415,7 @@ impl ChatApp {
                 )
                 .into_any_element()
         });
-        let team_bar = if self.teams.len() >= 2 { TEAM_BAR_WIDTH } else { 0. };
+        let team_bar = TEAM_BAR_WIDTH;
         let layout = h_flex()
             .id("chat-root")
             .track_focus(&self.root_focus)
@@ -3334,7 +3439,7 @@ impl ChatApp {
                     cx.stop_propagation();
                 }
             }))
-            .when(!narrow_sidebar, |el| el.children(self.render_team_bar(cx)).child(self.render_sidebar(cx)))
+            .when(!narrow_sidebar, |el| el.child(self.render_team_bar(cx)).child(self.render_sidebar(cx)))
             .child(main)
             .children(thread_panel)
             .children(side_panel)
@@ -5260,7 +5365,7 @@ impl ChatApp {
                 })
                 .into_any_element()
         };
-        let left = if self.teams.len() > 1 { TEAM_BAR_WIDTH + 10. } else { 10. };
+        let left = TEAM_BAR_WIDTH + 10.;
         Some(
             div()
                 .id("team-backdrop")
@@ -6909,6 +7014,13 @@ mod badge_tests {
     use gpui_kit::hsla;
 
     #[test]
+    fn a_server_is_named_by_its_host() {
+        assert_eq!(super::server_host("https://chat.example.com/"), "chat.example.com");
+        assert_eq!(super::server_host("http://localhost:8065"), "localhost:8065");
+        assert_eq!(super::server_host("www.example.com"), "example.com");
+    }
+
+    #[test]
     fn badge_symbol_stands_out_on_dark_and_light_surfaces() {
         let (dark, light) = (hsla(0.6, 0.5, 0.2, 1.), hsla(0., 0., 1., 1.));
         let ((tint_d, ink_d), (tint_l, ink_l)) =
@@ -7073,6 +7185,12 @@ mod bot_tests {
         // Un message ordinaire n'est pas un bot.
         assert!(!Post { message: "salut".into(), ..Default::default() }.is_bot_post());
     }
+}
+
+/// A server as the user knows it: its host, without scheme or trailing slash.
+fn server_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.trim_start_matches("www.").trim_end_matches('/').to_string()
 }
 
 /// Background of the selected row of the sidebar.

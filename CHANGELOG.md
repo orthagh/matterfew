@@ -10,7 +10,15 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Added
+
+- Several servers: a plus button under the teams joins a team or adds a
+  server. A click on a server shows it, without signing out of the others;
+  a right click signs out of it.
+
 ### Changed
+
+- The team bar is always shown, even with a single team.
 
 - Editing a message puts the caret at the end of its text instead of the
   start.

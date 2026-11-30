@@ -100,7 +100,7 @@ impl ChatApp {
         if !self.panel_expanded {
             return THREAD_WIDTH;
         }
-        let team_bar = if self.teams.len() >= 2 { TEAM_BAR_WIDTH } else { 0. };
+        let team_bar = TEAM_BAR_WIDTH;
         // Le fil des messages garde au moins 520 px (en-tête du canal lisible).
         (self.viewport_w - self.settings.sidebar_width - team_bar - 520.).max(THREAD_WIDTH)
     }

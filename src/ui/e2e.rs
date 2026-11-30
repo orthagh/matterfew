@@ -1287,3 +1287,15 @@ fn e2e_liens_plus_anciens() {
         a.link_history.get(&channel_id).is_some_and(|h| !h.loading && h.next_page.is_none())
     });
 }
+
+#[test]
+fn adding_a_server_opens_the_login_screen_without_signing_out() {
+    let mut w = demo_app();
+    w.1.update(|a, window, cx| a.add_server(window, cx));
+    w.1.read(|a, _| {
+        assert!(a.screen == Screen::Login);
+        assert!(a.channels.is_empty() && a.teams.is_empty());
+        // The demo is no server to come back to.
+        assert!(a.servers.is_empty());
+    });
+}

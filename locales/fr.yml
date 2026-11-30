@@ -901,3 +901,11 @@ code_event:
   pr_merged: "PR fusionnée"
   pr_closed: "PR fermée"
   pr_reopened: "PR rouverte"
+servers:
+  add_tooltip: "Rejoindre une équipe, ajouter un serveur"
+  join_team: "Rejoindre une équipe…"
+  add: "Ajouter un serveur…"
+  switch: "Afficher %{host}"
+  forget: "Se déconnecter de ce serveur"
+  signed_in: "Vos serveurs"
+  or_another: "ou un autre serveur"
