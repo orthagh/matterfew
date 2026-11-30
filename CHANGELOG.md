@@ -28,8 +28,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
-- A link to a public channel you have not joined joins it, like the web
-  client, instead of opening it without a name and out of the list.
+- A link to a channel you have not joined offers to join it, instead of
+  opening it without a name and out of the list.
 - Emojis are drawn at the size they are shown at: their curves no longer come
   out jagged, which a dark theme made obvious.
 - The channel name in the header is no longer cut short next to the search

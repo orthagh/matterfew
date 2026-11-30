@@ -909,3 +909,7 @@ servers:
   forget: "Sair deste servidor"
   signed_in: "Seus servidores"
   or_another: "ou outro servidor"
+join_channel:
+  title: "Entrar no canal"
+  confirm: "Você não é membro de %{channel}. Entrar? Os membros do canal verão."
+  button: "Entrar"

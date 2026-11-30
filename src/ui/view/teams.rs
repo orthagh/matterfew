@@ -256,6 +256,52 @@ impl ChatApp {
         self.dialog_shell(IconName::LogOut, t!("teams.leave_title").into(), 420., content, Some(footer), cx)
     }
 
+    /// Asks before joining the channel a link led to: joining shows to its
+    /// members.
+    pub(crate) fn render_join_channel(
+        &self,
+        team_name: &str,
+        channel: &crate::api::Channel,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let title = self.channel_title(channel);
+        let content = v_flex()
+            .px_4()
+            .pb_4()
+            .gap_2()
+            .secondary_size()
+            .text_color(p.muted())
+            .child(t!("join_channel.confirm", channel = title))
+            .when(!channel.purpose.is_empty(), |el| el.child(div().italic().child(channel.purpose.clone())))
+            .into_any_element();
+        let (team, name) = (team_name.to_string(), channel.name.clone());
+        let footer = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(div().flex_1())
+            .child(
+                Button::new("join-channel-cancel")
+                    .label(t!("common.cancel"))
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+            )
+            .child(Button::new("join-channel-ok").label(t!("join_channel.button")).small().primary().on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.close_dialog(cx);
+                    this.send(Command::OpenChannelLink {
+                        team_name: team.clone(),
+                        channel_name: name.clone(),
+                        join: true,
+                    });
+                }),
+            ))
+            .into_any_element();
+        self.dialog_shell(IconName::LogIn, t!("join_channel.title").into(), 420., content, Some(footer), cx)
+    }
+
     pub(crate) fn render_team_settings(&self, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let label = |text: SharedString| div().caption_size().font_semibold().text_color(p.muted()).child(text);

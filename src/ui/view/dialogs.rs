@@ -46,6 +46,11 @@ pub(crate) enum Dialog {
     LeaveTeam {
         team_id: String,
     },
+    /// A link led to a channel the user has not joined.
+    JoinChannel {
+        team_name: String,
+        channel: crate::api::Channel,
+    },
     TeamSettings {
         team_id: String,
         open: bool,
@@ -291,6 +296,7 @@ impl ChatApp {
             Dialog::Settings(d) => self.render_settings(d, cx),
             Dialog::JoinTeam { teams, joining } => self.render_join_team(teams.as_ref(), joining.as_deref(), cx),
             Dialog::LeaveTeam { team_id } => self.render_leave_team(team_id, cx),
+            Dialog::JoinChannel { team_name, channel } => self.render_join_channel(team_name, channel, cx),
             Dialog::TeamSettings { open, .. } => self.render_team_settings(*open, cx),
             Dialog::DndCustom { day } => self.render_dnd_dialog(*day, cx),
             Dialog::Bookmark { .. } => self.render_bookmark_dialog(cx),

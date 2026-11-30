@@ -248,6 +248,8 @@ pub enum Command {
     OpenChannelLink {
         team_name: String,
         channel_name: String,
+        /// The user agreed to join the channel if they are not a member of it.
+        join: bool,
     },
     FollowThread {
         team_id: String,
@@ -538,6 +540,12 @@ pub enum Event {
     ChannelCreated(Channel),
     /// Message à ouvrir (lien permanent).
     JumpTo(Post),
+    /// A link leads to a channel the user has not joined: they are asked
+    /// whether to join it.
+    JoinChannelPrompt {
+        team_name: String,
+        channel: Channel,
+    },
     /// A channel to open, possibly in another team. It comes whole: the user
     /// may have joined it just now, by following a link to it.
     OpenChannel {
@@ -1335,12 +1343,16 @@ async fn handle(cmd: Command, ctx: &Ctx) -> Result<()> {
             ctx.ensure_users([post.user_id.clone()]).await;
             ctx.emit(Event::JumpTo(post)).await;
         }
-        Command::OpenChannelLink { team_name, channel_name } => {
+        Command::OpenChannelLink { team_name, channel_name, join } => {
             let team = client.team_by_name(&team_name).await?;
             let channel = client.channel_by_name(&team.id, &channel_name).await?;
-            // Like the web client: following a link to a public channel joins
-            // it. The server leaves an existing member as they are.
-            if channel.kind == "O" {
+            let member = client.my_channel_members(&team.id).await?.iter().any(|m| m.channel_id == channel.id);
+            if !member && !join {
+                // Joining a channel shows to its members: the user is asked first.
+                ctx.emit(Event::JoinChannelPrompt { team_name, channel }).await;
+                return Ok(());
+            }
+            if !member {
                 client.add_channel_member(&channel.id, &ctx.me_id).await?;
             }
             ctx.emit(Event::OpenChannel { team_id: team.id, channel }).await;

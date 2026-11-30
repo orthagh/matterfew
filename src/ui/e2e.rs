@@ -1327,3 +1327,20 @@ fn a_linked_channel_just_joined_opens_with_its_name() {
         assert_eq!(listed, 1);
     });
 }
+
+#[test]
+fn a_linked_channel_not_joined_asks_first() {
+    let mut w = demo_app();
+    let channel: crate::api::Channel = serde_json::from_value(
+        serde_json::json!({"id": "fresh", "type": "O", "name": "created-today", "display_name": "Created today"}),
+    )
+    .unwrap();
+    w.1.update(|a, window, cx| {
+        let event = crate::backend::Event::JoinChannelPrompt { team_name: "team".into(), channel };
+        a.on_event(event, window, cx);
+        // Asked, not joined: the channel is neither on screen nor in the list.
+        assert!(matches!(&a.dialog, Some(Dialog::JoinChannel { channel, .. }) if channel.id == "fresh"));
+        assert_ne!(a.channel_id.as_deref(), Some("fresh"));
+        assert!(!a.channels.contains_key("fresh"));
+    });
+}

@@ -2212,7 +2212,7 @@ impl ChatApp {
                 self.select_channel(id, cx);
                 self.focus_composer(window, cx);
             }
-            _ => self.send(Command::OpenChannelLink { team_name: team, channel_name: name }),
+            _ => self.send(Command::OpenChannelLink { team_name: team, channel_name: name, join: false }),
         }
     }
 
@@ -3987,6 +3987,10 @@ impl ChatApp {
             }
             Event::Notice(text) => self.flash(text, cx),
             Event::JumpTo(post) => self.jump_to_post(post, window, cx),
+            Event::JoinChannelPrompt { team_name, channel } => {
+                self.dialog = Some(view::dialogs::Dialog::JoinChannel { team_name, channel });
+                cx.notify();
+            }
             Event::OpenChannel { team_id, channel } => {
                 let channel_id = channel.id.clone();
                 if self.team_id.as_deref() == Some(team_id.as_str()) {
