@@ -28,6 +28,9 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- macOS: the application is signed (ad hoc), so that a downloaded copy is no
+  longer reported as "damaged" on Apple Silicon. It still has to be allowed
+  once in System Settings > Privacy & Security.
 - A link to a channel you have not joined offers to join it, instead of
   opening it without a name and out of the list.
 - Emojis are drawn at the size they are shown at: their curves no longer come

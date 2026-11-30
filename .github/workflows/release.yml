@@ -122,6 +122,14 @@ jobs:
             echo "::warning::Pas de clé de signature : paquets non signés, pas de mise à jour automatique."
           fi
           cargo packager --profile dist --formats ${{ matrix.formats }} --verbose
+      # An unsealed bundle is what macOS reports as "damaged": fail here rather
+      # than on a user's machine.
+      - name: macOS app signature (ad hoc) is valid
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          codesign --verify --deep --strict --verbose=2 target/packages/Matterfew.app
+          codesign --display --verbose=2 target/packages/Matterfew.app 2>&1 | grep -E "^(Identifier|Signature|CodeDirectory|Sealed Resources)"
       - name: "Application macOS pour la mise à jour (nom par architecture)"
         if: runner.os == 'macOS'
         shell: bash

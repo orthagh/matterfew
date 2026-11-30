@@ -158,3 +158,8 @@ installer-mode = "currentUser"
 
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"
+# Ad-hoc signature ("-"): no Apple developer certificate, but the bundle is
+# sealed. Without it, macOS on Apple Silicon calls a downloaded app "damaged"
+# and refuses it outright; with it, the user can allow the app in
+# System Settings > Privacy & Security.
+signing-identity = "-"
