@@ -30,6 +30,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- A person writing right after a webhook set up under their own account is
+  named again, instead of running on from the webhook's messages.
 - macOS: the application is signed (ad hoc), so that a downloaded copy is no
   longer reported as "damaged" on Apple Silicon. It still has to be allowed
   once in System Settings > Privacy & Security.

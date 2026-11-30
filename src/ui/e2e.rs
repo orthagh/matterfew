@@ -1344,3 +1344,24 @@ fn a_linked_channel_not_joined_asks_first() {
         assert!(!a.channels.contains_key("fresh"));
     });
 }
+
+#[test]
+fn a_person_writing_after_their_own_webhook_is_named() {
+    let w = demo_app();
+    let post = |props: serde_json::Value| -> crate::api::Post {
+        serde_json::from_value(serde_json::json!({
+            "id": "p", "create_at": 1, "update_at": 1, "user_id": "u1", "channel_id": "c1", "message": "m",
+            "props": props
+        }))
+        .unwrap()
+    };
+    let webhook = post(serde_json::json!({"from_webhook": "true", "override_username": "GitLab"}));
+    let person = post(serde_json::json!({}));
+    w.1.read(|a, _| {
+        // Same account, two voices: the integration, then the person behind it.
+        assert!(!a.same_voice(&webhook, &person));
+        assert!(!a.same_voice(&person, &webhook));
+        assert!(a.same_voice(&person, &person));
+        assert!(a.same_voice(&webhook, &webhook));
+    });
+}

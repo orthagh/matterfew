@@ -1254,6 +1254,22 @@ impl ChatApp {
         )))
     }
 
+    /// The integration a message speaks for, if it is not a person's own:
+    /// the name a webhook goes by, or the bot account.
+    pub(super) fn bot_identity(&self, post: &Post) -> Option<String> {
+        let name = rich::override_username(post);
+        let bot = post.is_bot_post() || name.is_some() || self.users.get(&post.user_id).is_some_and(|u| u.is_bot);
+        bot.then(|| name.unwrap_or_else(|| post.user_id.clone()))
+    }
+
+    /// Whether two messages are told by the same voice, so that the second
+    /// may go without its author's name. A webhook is posted under the account
+    /// of whoever set it up: that person writing right after it is another
+    /// voice, and must be named.
+    pub(super) fn same_voice(&self, a: &Post, b: &Post) -> bool {
+        a.user_id == b.user_id && self.bot_identity(a) == self.bot_identity(b)
+    }
+
     fn render_post(&self, entity: &Entity<Self>, pane: Pane, ix: usize, cx: &App) -> AnyElement {
         let gutter = self.gutter(pane);
         // Where the rail of a thread runs: under the middle of the avatars.
@@ -1297,7 +1313,7 @@ impl ChatApp {
             && !first_new
             && !lone_reply
             && prev.is_some_and(|prev| {
-                prev.user_id == post.user_id
+                self.same_voice(prev, post)
                     && post.create_at - prev.create_at < 5 * 60 * 1000
                     && !prev.is_system()
                     && !post.is_system()
@@ -1321,11 +1337,7 @@ impl ChatApp {
         let condensed = long_bot && !self.expanded_bots.contains(&post.id);
         // Messages successifs d'un même bot : un seul bloc, sans nom ni heure,
         // comme une suite de cartes (l'heure apparaît au survol).
-        let bot_key = |p: &Post| {
-            let name = rich::override_username(p);
-            let bot = p.is_bot_post() || name.is_some() || self.users.get(&p.user_id).is_some_and(|u| u.is_bot);
-            bot.then(|| name.unwrap_or_else(|| p.user_id.clone()))
-        };
+        let bot_key = |p: &Post| self.bot_identity(p);
         let my_key = if is_bot && !ephemeral { bot_key(post) } else { None };
         let next = list.get(ix + 1).map(|v| &v.post);
         let run_prev = my_key.is_some()
