@@ -913,3 +913,9 @@ join_channel:
   title: "Join the channel"
   confirm: "You are not a member of %{channel}. Join it? Its members will see that you did."
   button: "Join"
+image:
+  copy: "Copy image"
+  save: "Save image"
+  copying: "Copying the image…"
+  copied: "Image copied."
+  copy_unavailable: "The image could not be copied on this desktop."

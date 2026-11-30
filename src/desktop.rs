@@ -507,7 +507,7 @@ mod unix_impl {
     }
 
     #[cfg(target_os = "linux")]
-    pub use linux::activate_with_token;
+    pub use linux::{activate_with_token, copy_image, serve_clipboard};
 
     #[cfg(not(target_os = "linux"))]
     pub fn show_notification(title: &str, body: &str, target: Option<ClickTarget>) -> anyhow::Result<()> {
@@ -654,18 +654,70 @@ mod unix_impl {
             unsafe { wayland::activate(display.display.as_ptr(), surface.surface.as_ptr(), token) }.is_some()
         }
 
+        /// Puts a PNG image on the clipboard, which GPUI only does for text
+        /// on Linux. False where it cannot be done (an X11 session).
+        pub fn copy_image(window: &gpui_kit::Window, png: Vec<u8>) -> bool {
+            use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+
+            let Ok(display) = HasDisplayHandle::display_handle(window) else { return false };
+            let RawDisplayHandle::Wayland(display) = display.as_raw() else { return false };
+            // SAFETY: the pointer comes from GPUI's live window on this, the UI
+            // thread, where GPUI makes all its own Wayland calls.
+            unsafe { wayland::copy_png(display.display.as_ptr(), png) }.is_some()
+        }
+
+        /// To call often while an image of ours is on the clipboard: other
+        /// applications ask for it through a queue GPUI does not look at.
+        /// False once the image is no longer offered.
+        pub fn serve_clipboard() -> bool {
+            wayland::pump()
+        }
+
         mod wayland {
             use std::cell::RefCell;
             use std::ffi::c_void;
             use std::mem::ManuallyDrop;
+            use std::sync::Arc;
 
             use wayland_client::backend::{Backend, ObjectId};
-            use wayland_client::globals::{GlobalListContents, registry_queue_init};
+            use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+            use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
+            use wayland_client::protocol::wl_data_device_manager::WlDataDeviceManager;
+            use wayland_client::protocol::wl_data_offer::WlDataOffer;
+            use wayland_client::protocol::wl_data_source::{self, WlDataSource};
+            use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
+            use wayland_client::protocol::wl_seat::WlSeat;
             use wayland_client::protocol::{wl_registry::WlRegistry, wl_surface::WlSurface};
-            use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+            use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
             use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 
-            struct State;
+            /// What our own queue keeps between two looks at it.
+            #[derive(Default)]
+            struct State {
+                /// Serial of the last keyboard event: a selection is set in
+                /// answer to one.
+                serial: u32,
+                image: Option<Offered>,
+            }
+
+            /// An image on the clipboard: its bytes, the source that offers
+            /// them, and the keyboard that gave the serial.
+            struct Offered {
+                png: Arc<Vec<u8>>,
+                source: WlDataSource,
+                keyboard: WlKeyboard,
+            }
+
+            impl State {
+                fn forget_image(&mut self) {
+                    if let Some(offered) = self.image.take() {
+                        offered.source.destroy();
+                        if offered.keyboard.version() >= 3 {
+                            offered.keyboard.release();
+                        }
+                    }
+                }
+            }
 
             impl Dispatch<WlRegistry, GlobalListContents> for State {
                 fn event(
@@ -679,19 +731,114 @@ mod unix_impl {
                 }
             }
 
-            impl Dispatch<XdgActivationV1, ()> for State {
+            delegate_noop!(State: ignore XdgActivationV1);
+            delegate_noop!(State: ignore WlSeat);
+            delegate_noop!(State: ignore WlDataDeviceManager);
+            delegate_noop!(State: ignore WlDataOffer);
+
+            impl Dispatch<WlKeyboard, ()> for State {
+                fn event(
+                    state: &mut Self,
+                    _: &WlKeyboard,
+                    event: wl_keyboard::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                    // A keymap comes with a file descriptor, closed as the
+                    // event is dropped.
+                    match event {
+                        wl_keyboard::Event::Enter { serial, .. }
+                        | wl_keyboard::Event::Key { serial, .. }
+                        | wl_keyboard::Event::Modifiers { serial, .. } => state.serial = serial,
+                        _ => {}
+                    }
+                }
+            }
+
+            impl Dispatch<WlDataDevice, ()> for State {
                 fn event(
                     _: &mut Self,
-                    _: &XdgActivationV1,
-                    _: <XdgActivationV1 as Proxy>::Event,
+                    _: &WlDataDevice,
+                    _: wl_data_device::Event,
                     _: &(),
                     _: &Connection,
                     _: &QueueHandle<Self>,
                 ) {
                 }
+
+                wayland_client::event_created_child!(State, WlDataDevice, [
+                    wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
+                ]);
             }
 
-            type Handle = (Connection, EventQueue<State>, XdgActivationV1);
+            impl Dispatch<WlDataSource, ()> for State {
+                fn event(
+                    state: &mut Self,
+                    source: &WlDataSource,
+                    event: wl_data_source::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                    let ours = state.image.as_ref().is_some_and(|offered| &offered.source == source);
+                    match event {
+                        // Another application pastes. Written off this thread:
+                        // the reader takes the bytes at its own pace.
+                        wl_data_source::Event::Send { fd, .. } if ours => {
+                            let png = state.image.as_ref().map(|offered| offered.png.clone());
+                            std::thread::spawn(move || {
+                                if let Some(png) = png {
+                                    write_patiently(std::fs::File::from(fd), &png);
+                                }
+                            });
+                        }
+                        // Something else was copied since.
+                        wl_data_source::Event::Cancelled if ours => state.forget_image(),
+                        wl_data_source::Event::Cancelled => source.destroy(),
+                        _ => {}
+                    }
+                }
+            }
+
+            /// Writes all of `bytes` to a pipe that may be non-blocking: the
+            /// application that pastes often makes it so, and a plain
+            /// `write_all` then stops at the first full pipe, 64 KiB in. Gives
+            /// up when the reader has taken nothing for ten seconds.
+            fn write_patiently(mut to: impl std::io::Write, bytes: &[u8]) -> bool {
+                use std::io::ErrorKind;
+                use std::time::{Duration, Instant};
+
+                let mut rest = bytes;
+                let mut last_progress = Instant::now();
+                while !rest.is_empty() {
+                    match to.write(rest) {
+                        Ok(0) => return false,
+                        Ok(written) => {
+                            rest = &rest[written..];
+                            last_progress = Instant::now();
+                        }
+                        Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                            if last_progress.elapsed() > Duration::from_secs(10) {
+                                return false;
+                            }
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(_) => return false,
+                    }
+                }
+                true
+            }
+
+            struct Handle {
+                conn: Connection,
+                queue: EventQueue<State>,
+                globals: GlobalList,
+                state: State,
+                /// Bound once: neither can be given back.
+                clipboard: Option<(WlSeat, WlDataDeviceManager)>,
+            }
 
             thread_local! {
                 /// Our own event queue on GPUI's display, made once (a registry
@@ -701,25 +848,123 @@ mod unix_impl {
             }
 
             /// # Safety
-            /// `display` and `surface` are the live `wl_display` and
-            /// `wl_surface` of a window of this thread.
-            pub unsafe fn activate(display: *mut c_void, surface: *mut c_void, token: String) -> Option<()> {
+            /// `display` is the live `wl_display` of a window of this thread.
+            unsafe fn with_handle<R>(display: *mut c_void, f: impl FnOnce(&mut Handle) -> Option<R>) -> Option<R> {
                 HANDLE.with(|handle| {
                     let mut handle = handle.borrow_mut();
                     if handle.is_none() {
                         let backend = unsafe { Backend::from_foreign_display(display.cast()) };
                         let conn = Connection::from_backend(backend);
                         let (globals, queue) = registry_queue_init::<State>(&conn).ok()?;
-                        let activation: XdgActivationV1 = globals.bind(&queue.handle(), 1..=1, ()).ok()?;
-                        *handle = Some(ManuallyDrop::new((conn, queue, activation)));
+                        *handle = Some(ManuallyDrop::new(Handle {
+                            conn,
+                            queue,
+                            globals,
+                            state: State::default(),
+                            clipboard: None,
+                        }));
                     }
-                    let (conn, queue, activation) = &mut **handle.as_mut()?;
-                    let _ = queue.dispatch_pending(&mut State);
-                    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
-                    let surface = WlSurface::from_id(conn, id).ok()?;
-                    activation.activate(token, &surface);
-                    conn.flush().ok()
+                    let handle = &mut **handle.as_mut()?;
+                    let _ = handle.queue.dispatch_pending(&mut handle.state);
+                    f(handle)
                 })
+            }
+
+            /// # Safety
+            /// `display` and `surface` are the live `wl_display` and
+            /// `wl_surface` of a window of this thread.
+            pub unsafe fn activate(display: *mut c_void, surface: *mut c_void, token: String) -> Option<()> {
+                unsafe {
+                    with_handle(display, |handle| {
+                        let activation: XdgActivationV1 =
+                            handle.globals.bind(&handle.queue.handle(), 1..=1, ()).ok()?;
+                        let id = ObjectId::from_ptr(WlSurface::interface(), surface.cast()).ok()?;
+                        let surface = WlSurface::from_id(&handle.conn, id).ok()?;
+                        activation.activate(token, &surface);
+                        activation.destroy();
+                        handle.conn.flush().ok()
+                    })
+                }
+            }
+
+            /// Offers a PNG image as the content of the clipboard.
+            ///
+            /// # Safety
+            /// `display` is the live `wl_display` of a window of this thread.
+            pub unsafe fn copy_png(display: *mut c_void, png: Vec<u8>) -> Option<()> {
+                unsafe {
+                    with_handle(display, |handle| {
+                        let qh = handle.queue.handle();
+                        handle.state.forget_image();
+                        if handle.clipboard.is_none() {
+                            let seat: WlSeat = handle.globals.bind(&qh, 1..=5, ()).ok()?;
+                            let manager: WlDataDeviceManager = handle.globals.bind(&qh, 1..=3, ()).ok()?;
+                            handle.clipboard = Some((seat, manager));
+                        }
+                        let (seat, manager) = handle.clipboard.clone()?;
+                        // A keyboard of our own: the compositor tells it at once
+                        // that the window has the focus, with the serial that a
+                        // selection must quote.
+                        let keyboard = seat.get_keyboard(&qh, ());
+                        handle.queue.roundtrip(&mut handle.state).ok()?;
+                        let source = manager.create_data_source(&qh, ());
+                        source.offer("image/png".into());
+                        // A data device only for the time to set the selection:
+                        // the clipboard and the files dropped on the window must
+                        // keep going to GPUI's own.
+                        let device = manager.get_data_device(&seat, &qh, ());
+                        device.set_selection(Some(&source), handle.state.serial);
+                        if device.version() >= 2 {
+                            device.release();
+                        }
+                        handle.state.image = Some(Offered { png: Arc::new(png), source, keyboard });
+                        handle.conn.flush().ok()
+                    })
+                }
+            }
+
+            /// Handles what arrived on our queue: a request for the image, or
+            /// its dismissal. False once no image is offered any more.
+            pub fn pump() -> bool {
+                HANDLE.with(|handle| {
+                    let mut handle = handle.borrow_mut();
+                    let Some(handle) = handle.as_mut() else { return false };
+                    let handle = &mut **handle;
+                    let _ = handle.queue.dispatch_pending(&mut handle.state);
+                    let _ = handle.conn.flush();
+                    handle.state.image.is_some()
+                })
+            }
+
+            #[cfg(test)]
+            mod tests {
+                use std::io::Read as _;
+                use std::os::unix::net::UnixStream;
+
+                /// The pipe of a paste is often non-blocking and smaller than
+                /// the image: every byte must still arrive.
+                #[test]
+                fn an_image_larger_than_the_pipe_is_written_whole() {
+                    let (writer, mut reader) = UnixStream::pair().unwrap();
+                    writer.set_nonblocking(true).unwrap();
+                    let image: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+                    let expected = image.clone();
+                    let reading = std::thread::spawn(move || {
+                        let mut got = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        loop {
+                            // A reader slower than the writer.
+                            std::thread::sleep(std::time::Duration::from_micros(50));
+                            match reader.read(&mut chunk) {
+                                Ok(0) | Err(_) => break got,
+                                Ok(n) => got.extend_from_slice(&chunk[..n]),
+                            }
+                        }
+                    });
+                    assert!(super::write_patiently(&writer, &image));
+                    drop(writer);
+                    assert!(reading.join().unwrap() == expected);
+                }
             }
         }
 

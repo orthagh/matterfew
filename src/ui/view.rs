@@ -2754,6 +2754,7 @@ impl ChatApp {
                         .into_any_element(),
                 };
                 let (entity, file) = (entity.clone(), file.clone());
+                let menu = image_menu(&entity, &file);
                 images = images.child(
                     div()
                         .id(id)
@@ -2769,7 +2770,8 @@ impl ChatApp {
                         .on_click(move |_, window, cx| {
                             let file = file.clone();
                             entity.update(cx, |this, cx| this.open_image(file, window, cx));
-                        }),
+                        })
+                        .context_menu(menu),
                 );
             } else {
                 let (e1, e2) = (entity.clone(), entity.clone());
@@ -6277,6 +6279,7 @@ impl ChatApp {
                 })
                 // Un clic sur l'image ne ferme pas la visionneuse.
                 .on_click(|_, _, cx| cx.stop_propagation())
+                .context_menu(image_menu(&cx.entity(), &viewer.file))
                 .into_any_element(),
             (None, None) => div().text_color(light.opacity(0.8)).child(t!("common.loading")).into_any_element(),
         };
@@ -6320,6 +6323,17 @@ impl ChatApp {
                                                 .child(file.human_size()),
                                         ),
                                 )
+                                .when(viewer.pdf.is_none() && viewer.file.is_image(), |el| {
+                                    el.child(action("viewer-copy", IconName::Copy, t!("image.copy").into()).on_click(
+                                        cx.listener({
+                                            let file = file.clone();
+                                            move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.copy_image(file.clone(), window, cx);
+                                            }
+                                        }),
+                                    ))
+                                })
                                 .child(
                                     action("viewer-download", IconName::Download, t!("common.download").into())
                                         .on_click(cx.listener({
@@ -7246,6 +7260,29 @@ mod bot_tests {
         assert!(summary.contains("glpi/glpi#12"), "{summary}");
         // Un message ordinaire n'est pas un bot.
         assert!(!Post { message: "salut".into(), ..Default::default() }.is_bot_post());
+    }
+}
+
+/// Right-click menu of an attached image: copy it, or save it.
+fn image_menu(
+    entity: &Entity<ChatApp>,
+    file: &FileInfo,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let (entity, file) = (entity.clone(), file.clone());
+    move |menu, _, _| {
+        let (copy, save) = ((entity.clone(), file.clone()), (entity.clone(), file.clone()));
+        menu.item(PopupMenuItem::new(t!("image.copy")).icon(Icon::new(IconName::Copy)).on_click(
+            move |_, window, cx| {
+                let file = copy.1.clone();
+                copy.0.update(cx, |this, cx| this.copy_image(file, window, cx))
+            },
+        ))
+        .item(PopupMenuItem::new(t!("image.save")).icon(Icon::new(IconName::Download)).on_click(
+            move |_, _, cx| {
+                let file = save.1.clone();
+                save.0.update(cx, |this, cx| this.download(file, false, cx))
+            },
+        ))
     }
 }
 

@@ -459,6 +459,11 @@ pub struct ChatApp {
     info: Option<String>,
     viewer: Option<Viewer>,
     viewer_focus: FocusHandle,
+    /// Attached image whose full content is awaited to be copied.
+    pending_image_copy: Option<String>,
+    /// An image of ours is on the clipboard and is being served (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    serving_clipboard: bool,
     /// Fenêtre de création ouverte (canal, catégorie, invitation) et ses champs.
     create: Option<CreateKind>,
     create_private: bool,
@@ -881,6 +886,8 @@ impl ChatApp {
             next_local_id: 0,
             info: None,
             viewer: None,
+            pending_image_copy: None,
+            serving_clipboard: false,
             viewer_focus: cx.focus_handle(),
             create: None,
             create_private: false,
@@ -1827,6 +1834,63 @@ impl ChatApp {
         self.viewer = Some(Viewer { file, image: None, error: None, pdf: Some((Vec::new(), 0)) });
         window.focus(&self.viewer_focus, cx);
         cx.notify();
+    }
+
+    /// Copies an attached image to the clipboard, at its full size.
+    pub(crate) fn copy_image(&mut self, file: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
+        // The viewer may hold it already.
+        let shown = self.viewer.as_ref().filter(|v| v.file.id == file.id && v.pdf.is_none());
+        if let Some(image) = shown.and_then(|v| v.image.clone()).filter(|_| !self.previews.contains_key(&file.id)) {
+            self.image_to_clipboard(image.bytes().to_vec(), window, cx);
+            return;
+        }
+        self.info = Some(t!("image.copying").into());
+        self.pending_image_copy = Some(file.id.clone());
+        self.send(Command::LoadFullImage { file_id: file.id });
+        cx.notify();
+    }
+
+    /// Any image goes to the clipboard as PNG, the format every application
+    /// takes. Made off the UI thread: a large image takes a moment.
+    fn image_to_clipboard(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        let png = cx.background_executor().spawn(async move { to_png(bytes) });
+        cx.spawn_in(window, async move |this, cx| {
+            let png = png.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let done = png.is_some_and(|png| this.put_on_clipboard(png, window, cx));
+                this.flash(if done { t!("image.copied") } else { t!("image.copy_unavailable") }.into(), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// GPUI only copies text on Linux: the image goes through a Wayland
+    /// source of ours, which must be looked at for as long as it is offered.
+    #[cfg(target_os = "linux")]
+    fn put_on_clipboard(&mut self, png: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !desktop::copy_image(window, png) {
+            return false;
+        }
+        if !self.serving_clipboard {
+            self.serving_clipboard = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(40)).await;
+                    if !desktop::serve_clipboard() {
+                        break;
+                    }
+                }
+                let _ = this.update(cx, |this, _| this.serving_clipboard = false);
+            })
+            .detach();
+        }
+        true
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn put_on_clipboard(&mut self, png: Vec<u8>, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+        true
     }
 
     fn open_image(&mut self, file: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
@@ -4189,6 +4253,13 @@ impl ChatApp {
                 }
             }
             Event::FullImage { file_id, result } => {
+                if self.pending_image_copy.as_deref() == Some(file_id.as_str()) {
+                    self.pending_image_copy = None;
+                    match &result {
+                        Ok(bytes) => self.image_to_clipboard(bytes.to_vec(), window, cx),
+                        Err(err) => self.flash(err.clone(), cx),
+                    }
+                }
                 if let Some(viewer) = self.viewer.as_mut().filter(|v| v.file.id == file_id) {
                     match result.map(|bytes| (image_format(&bytes), bytes)) {
                         Ok((Some(format), bytes)) => {
@@ -4771,6 +4842,17 @@ impl ChatApp {
 }
 
 /// Format d'une image d'après ses premiers octets.
+/// An image as PNG, whatever its format (the first frame of an animation).
+fn to_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Some(bytes);
+    }
+    let mut png = Vec::new();
+    let image = image::load_from_memory(&bytes).ok()?;
+    image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(png)
+}
+
 fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
@@ -4962,5 +5044,25 @@ mod slug_tests {
         assert_eq!(channel_slug("Équipe Support N2"), "equipe-support-n2");
         assert_eq!(channel_slug("  Dév / Backend !  "), "dev-backend");
         assert!(channel_slug("🚀").starts_with(&format!("{}-", t!("create.slug_fallback"))));
+    }
+
+    #[test]
+    fn an_image_is_copied_as_png_whatever_its_format() {
+        let pixel = image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 40, 40, 255]));
+        let encoded = |format| {
+            let mut out = Vec::new();
+            image::DynamicImage::ImageRgba8(pixel.clone())
+                .to_rgb8()
+                .write_to(&mut std::io::Cursor::new(&mut out), format)
+                .unwrap();
+            out
+        };
+        let png = encoded(image::ImageFormat::Png);
+        // Already PNG: handed over as it is.
+        assert_eq!(super::to_png(png.clone()), Some(png));
+        let from_jpeg = super::to_png(encoded(image::ImageFormat::Jpeg)).expect("a JPEG converts");
+        assert!(from_jpeg.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert_eq!(image::load_from_memory(&from_jpeg).unwrap().width(), 2);
+        assert_eq!(super::to_png(b"not an image".to_vec()), None);
     }
 }

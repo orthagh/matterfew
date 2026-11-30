@@ -913,3 +913,9 @@ join_channel:
   title: "Entrar no canal"
   confirm: "Você não é membro de %{channel}. Entrar? Os membros do canal verão."
   button: "Entrar"
+image:
+  copy: "Copiar imagem"
+  save: "Salvar imagem"
+  copying: "Copiando a imagem…"
+  copied: "Imagem copiada."
+  copy_unavailable: "Não foi possível copiar a imagem neste ambiente."

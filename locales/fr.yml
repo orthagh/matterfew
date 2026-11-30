@@ -913,3 +913,9 @@ join_channel:
   title: "Rejoindre le canal"
   confirm: "Vous n’êtes pas membre de %{channel}. Le rejoindre ? Ses membres le verront."
   button: "Rejoindre"
+image:
+  copy: "Copier l’image"
+  save: "Enregistrer l’image"
+  copying: "Copie de l’image…"
+  copied: "Image copiée."
+  copy_unavailable: "L’image n’a pas pu être copiée sur ce bureau."

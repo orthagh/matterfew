@@ -12,6 +12,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Added
 
+- Right-click an attached image to copy it or save it; the viewer has a
+  copy button too. On Linux, copying an image needs a Wayland session.
 - Several servers: a plus button under the teams joins a team or adds a
   server. A click on a server shows it, without signing out of the others;
   a right click signs out of it.
