@@ -1312,11 +1312,78 @@ impl ChatApp {
         self.error = None;
         self.scroller.update(cx, |s, cx| s.reset(0, cx));
         self.token_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.side = None;
+        // Nothing of one server may show, or be sent, on the next: what was
+        // being written, what was waiting to be sent, what was loaded.
+        self.server_url = None;
         self.cache_dir = None;
+        self.server_config.clear();
+        self.raw_prefs.clear();
+        self.crt = false;
+        self.session_expired = false;
+        self.side = None;
+        self.dialog = None;
+        self.profile = None;
+        self.team_card = None;
+        self.channel_editing = false;
+        self.add_members = None;
+        self.create = None;
+        self.viewer = None;
+        self.drawer = None;
+        self.switcher = None;
+        self.emoji_picker = None;
+        self.autocomplete = None;
+        self.link_menu = None;
+        self.info = None;
+        self.search_open = false;
+        self.drafts.clear();
+        self.pending_text.clear();
+        self.attachments.clear();
+        self.outgoing.clear();
+        self.preview.clear();
+        self.placeholder_for = None;
+        self.notify_confirmed = false;
+        self.sticky_unread = None;
+        self.manually_unread = None;
+        self.unread_toast_closed = None;
+        self.new_since = None;
+        self.unseen_new = 0;
+        self.loading_posts = false;
+        self.loading_older = false;
+        self.has_more = false;
+        self.last_typing_sent = None;
+        self.last_viewed.clear();
         self.team_unreads.clear();
         self.team_icons.clear();
+        self.team_info.clear();
         self.members.clear();
+        self.channel_admins.clear();
+        self.channel_teams.clear();
+        self.channel_files.clear();
+        self.link_history.clear();
+        self.bookmarks.clear();
+        self.threads = None;
+        self.expanded_bots.clear();
+        self.previews.clear();
+        self.requested_previews.clear();
+        self.failed_previews.clear();
+        self.external_images.clear();
+        self.custom_emojis = Arc::default();
+        self.requested_emojis.clear();
+        self.recent_emojis.clear();
+        self.mention_keywords.clear();
+        self.nav_back.clear();
+        self.nav_forward.clear();
+        self.pending_jump = None;
+        self.pending_reveal = None;
+        self.revealed = None;
+        self.dnd_end = 0;
+        for composer in [&self.composer, &self.thread_composer] {
+            composer.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.search_input.update(cx, |s, cx| s.set_value("", window, cx));
+        // The server's own link rules go with it.
+        self.server_autolinks.clear();
+        self.apply_autolinks(cx);
         cx.notify();
     }
 
@@ -1352,8 +1419,13 @@ impl ChatApp {
                     rt.block_on(crate::api::logout(&url, &saved.token));
                 }
             });
+            sso::clear_webview_data();
         }
         credentials::forget(&url);
+        // Like `logout`: nothing read on that server stays on the disk.
+        if let Some(dir) = crate::cache::dir_for(&url) {
+            crate::cache::clear(&dir);
+        }
         self.servers = credentials::signed_in();
         cx.notify();
     }

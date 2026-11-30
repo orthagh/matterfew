@@ -1291,10 +1291,20 @@ fn e2e_liens_plus_anciens() {
 #[test]
 fn adding_a_server_opens_the_login_screen_without_signing_out() {
     let mut w = demo_app();
+    // Something half written, something loaded.
+    w.1.update(|a, window, cx| {
+        a.composer.update(cx, |s, cx| s.set_value("not for the next server", window, cx));
+        a.drafts.insert(("c".into(), String::new()), "a draft".into());
+        a.server_config.insert("EnablePostIconOverride".into(), "true".into());
+    });
     w.1.update(|a, window, cx| a.add_server(window, cx));
-    w.1.read(|a, _| {
+    w.0.run_until_parked();
+    w.1.read(|a, cx| {
         assert!(a.screen == Screen::Login);
         assert!(a.channels.is_empty() && a.teams.is_empty());
+        // Nothing of the server just left remains to show or to send.
+        assert!(a.composer.read(cx).value().is_empty());
+        assert!(a.drafts.is_empty() && a.server_config.is_empty() && a.server_url.is_none());
         // The demo is no server to come back to.
         assert!(a.servers.is_empty());
     });
