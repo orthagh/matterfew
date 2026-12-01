@@ -10,6 +10,11 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Changed
+
+- A direct message no longer shows the other person's profile in a panel on
+  its right: the profile opens from their name in the header.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

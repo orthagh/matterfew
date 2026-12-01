@@ -53,9 +53,10 @@ const TEAM_BAR_WIDTH: f32 = 64.;
 const TEAM_BADGE_BLUE: Hsla = Hsla { h: 0.6, s: 0.85, l: 0.52, a: 1. };
 const THREAD_WIDTH: f32 = 440.;
 const AVATAR: f32 = 36.;
-/// Height of the channel header, bottom border included. The banner of the
-/// profile shown beside a direct message ends on the same line.
+/// Height of the channel header.
 const HEADER_HEIGHT: f32 = 104.;
+/// Height of the coloured band at the top of a profile card.
+const PROFILE_BANNER: f32 = 62.;
 /// Space left above and below a run of inline replies, outside its panel.
 const THREAD_GAP: f32 = 10.;
 
@@ -2066,7 +2067,7 @@ impl ChatApp {
                     0.
                 } else if self.thread.is_some() || self.side.is_some() {
                     self.right_panel_width()
-                } else if self.settings.show_members {
+                } else if self.settings.show_members && !self.in_direct_message() {
                     240.
                 } else {
                     0.
@@ -3113,16 +3114,22 @@ impl ChatApp {
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.show_files(cx))),
                 )
-                .child(
-                    icon_button(
-                        "hdr-members",
-                        IconName::Users,
-                        self.settings.show_members,
-                        if self.settings.show_members { t!("header.hide_members") } else { t!("header.show_members") }
+                .when(!state.channel.is_direct(), |el| {
+                    el.child(
+                        icon_button(
+                            "hdr-members",
+                            IconName::Users,
+                            self.settings.show_members,
+                            if self.settings.show_members {
+                                t!("header.hide_members")
+                            } else {
+                                t!("header.show_members")
+                            }
                             .into(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx))),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx))),
-                )
+                })
                 .child(
                     Button::new("hdr-more")
                         .icon(Icon::new(IconName::Ellipsis))
@@ -3676,7 +3683,7 @@ impl ChatApp {
         let time = u.time_zone().and_then(|tz| local_time(&tz));
         let entity = cx.entity();
         v_flex()
-            .child(div().h(px(HEADER_HEIGHT)).bg(linear_gradient(
+            .child(div().h(px(PROFILE_BANNER)).bg(linear_gradient(
                 120.,
                 linear_color_stop(p.brand, 0.),
                 linear_color_stop(p.button_bg, 1.),
@@ -4220,28 +4227,21 @@ impl ChatApp {
     }
 
     /// Liste permanente des membres du canal, par statut (comme Discord).
+    /// The channel on screen is a conversation with one person.
+    fn in_direct_message(&self) -> bool {
+        self.channel_id.as_ref().and_then(|id| self.channels.get(id)).is_some_and(|c| c.channel.is_direct())
+    }
+
     fn render_members_panel(&self, in_drawer: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.settings.show_members && !in_drawer {
             return None;
         }
         let channel_id = self.channel_id.as_ref()?;
         let p = self.palette;
-        let partner = self.channels.get(channel_id).and_then(|c| c.channel.direct_partner(self.me_id()));
-        if let Some(user) = partner.as_ref().and_then(|id| self.users.get(id)) {
-            return Some(
-                v_flex()
-                    .id("dm-profile")
-                    .w(px(280.))
-                    .h_full()
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .bg(p.center_bg)
-                    .text_color(p.center_color)
-                    .border_l_1()
-                    .border_color(p.border())
-                    .child(self.profile_body(user, cx))
-                    .into_any_element(),
-            );
+        // A direct message has no list of members: the profile of the other
+        // person opens from their name in the header.
+        if self.in_direct_message() {
+            return None;
         }
         let (ids, total) = match self.members.get(channel_id) {
             Some((ids, total)) => (ids.clone(), *total),
