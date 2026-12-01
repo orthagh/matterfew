@@ -25,6 +25,7 @@ use crate::settings::{SIDEBAR_MAX, SIDEBAR_MIN, UiSettings};
 use crate::sidebar::{ChannelState, SidebarPrefs};
 use crate::theme::{MattermostTheme, Palette};
 use crate::{credentials, demo, markdown, sso};
+use gpui_kit::component::menu::PopupMenu;
 
 /// Un message et son Markdown déjà préparé (emojis, mentions).
 struct PostView {
@@ -405,6 +406,10 @@ pub struct ChatApp {
     revealed: Option<String>,
     /// Menu d'un lien (clic droit) : adresse et position.
     link_menu: Option<(String, Point<Pixels>)>,
+    /// Menu opened from code at a point of the window (a right click on a
+    /// message), and the watch for its dismissal.
+    context_popup: Option<(Entity<PopupMenu>, Point<Pixels>)>,
+    _context_popup_watch: Option<Subscription>,
     /// Fichiers glissés au-dessus de ce panneau (zone de dépôt affichée).
     file_drag: Option<Pane>,
     /// Fils suivis (panneau « Fils »), `None` pendant le chargement.
@@ -873,6 +878,8 @@ impl ChatApp {
             pending_reveal: None,
             revealed: None,
             link_menu: None,
+            context_popup: None,
+            _context_popup_watch: None,
             file_drag: None,
             threads: None,
             primary_selection: String::new(),
@@ -1383,6 +1390,7 @@ impl ChatApp {
         self.pending_jump = None;
         self.pending_reveal = None;
         self.revealed = None;
+        self.context_popup = None;
         self.dnd_end = 0;
         for composer in [&self.composer, &self.thread_composer] {
             composer.update(cx, |s, cx| s.set_value("", window, cx));
@@ -2188,6 +2196,39 @@ impl ChatApp {
         );
         self.link_menu = Some((url, at));
         cx.notify();
+    }
+
+    /// Shows a menu at a point of the window: what a right click opens.
+    pub(crate) fn open_menu_at(
+        &mut self,
+        at: Point<Pixels>,
+        build: impl FnOnce(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = PopupMenu::build(window, cx, build);
+        menu.focus_handle(cx).focus(window, cx);
+        self._context_popup_watch = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.context_popup = None;
+            cx.notify();
+        }));
+        self.link_menu = None;
+        self.context_popup = Some((menu, at));
+        cx.notify();
+    }
+
+    /// The menu of a message, under a right click on it.
+    pub(crate) fn open_post_menu(
+        &mut self,
+        pane: Pane,
+        post_id: String,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mine) = self.find_post(&post_id).map(|post| post.user_id == self.me_id()) else { return };
+        let build = self.post_menu(&cx.entity(), pane, &post_id, mine);
+        self.open_menu_at(at, build, window, cx);
     }
 
     pub(crate) fn close_link_menu(&mut self, cx: &mut Context<Self>) {

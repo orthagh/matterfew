@@ -1786,6 +1786,19 @@ impl ChatApp {
             .when(being_edited && !inset, |el| el.bg(p.away.opacity(0.12)))
             .when(!highlighted && !being_edited && !inset, |el| el.hover(|s| s.bg(p.hover())))
             .when(sending, |el| el.opacity(0.55))
+            // A right click anywhere on the message opens its menu, when the
+            // button is released: a link or an image under the pointer has
+            // answered first, with a menu of its own.
+            .when(outgoing.is_none(), |el| {
+                let (entity, id) = (entity.clone(), post.id.clone());
+                el.on_aux_click(move |ev, window, cx| {
+                    if is_right_click(ev) {
+                        cx.stop_propagation();
+                        let at = window.mouse_position();
+                        entity.update(cx, |this, cx| this.open_post_menu(pane, id.clone(), at, window, cx));
+                    }
+                })
+            })
             .child(left)
             .child(
                 v_flex()
@@ -2189,13 +2202,6 @@ impl ChatApp {
         }
 
         // Toutes les options dans « ⋯ ».
-        let saved = self.is_saved(&post_id);
-        let pinned = self.find_post(&post_id).is_some_and(|p| p.is_pinned);
-        let root =
-            self.find_post(&post_id).map(|p| if p.root_id.is_empty() { p.id.clone() } else { p.root_id.clone() });
-        let following = root.as_deref().is_some_and(|r| self.is_following(r));
-        let crt = self.crt;
-        let (entity, pid) = (entity.clone(), post_id.clone());
         bar.child(
             Button::new(id("more"))
                 .icon(Icon::new(IconName::Ellipsis).size(px(16.)))
@@ -2203,83 +2209,93 @@ impl ChatApp {
                 .ghost()
                 .accessibility_label(t!("post.more_actions"))
                 .tooltip(t!("post.more_actions"))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    let item =
-                        |label: &str,
-                         icon: IconName,
-                         f: fn(&mut ChatApp, String, &mut Window, &mut Context<ChatApp>)| {
-                            let (entity, pid) = (entity.clone(), pid.clone());
-                            PopupMenuItem::new(label.to_string()).icon(Icon::new(icon)).on_click(
-                                move |_, window, cx| entity.update(cx, |this, cx| f(this, pid.clone(), window, cx)),
-                            )
-                        };
-                    let mut menu = menu.min_w(px(230.));
-                    if pane == Pane::Channel {
-                        menu = menu.item(item(&t!("post_menu.reply"), IconName::Reply, |this, id, window, cx| {
-                            this.open_thread(id, window, cx)
-                        }));
-                    }
-                    menu = menu
-                        .item(item(&t!("post_menu.mark_unread"), IconName::MailOpen, |this, id, _, cx| {
-                            this.mark_unread_from(id, cx)
-                        }))
-                        .item(item(
-                            &if saved { t!("post_menu.unsave") } else { t!("post_menu.save") },
-                            IconName::Bookmark,
-                            |this, id, _, cx| this.toggle_saved(id, cx),
-                        ))
-                        .item(item(
-                            &if pinned { t!("post_menu.unpin") } else { t!("post_menu.pin") },
-                            IconName::Pin,
-                            |this, id, _, _| this.toggle_pinned(id),
-                        ));
-                    if crt {
-                        menu = menu.item(item(
-                            &if following { t!("post_menu.unfollow") } else { t!("post_menu.follow") },
-                            if following { IconName::BellOff } else { IconName::Bell },
-                            |this, id, _, cx| this.toggle_follow(id, cx),
-                        ));
-                    }
-                    let remind = |label: &str, minutes: Option<i64>| {
-                        let (entity, pid) = (entity.clone(), pid.clone());
-                        PopupMenuItem::new(label.to_string())
-                            .icon(Icon::new(IconName::Clock))
-                            .on_click(move |_, _, cx| entity.update(cx, |this, _| this.remind(pid.clone(), minutes)))
-                    };
-                    menu = menu
-                        .separator()
-                        .label(t!("post_menu.remind"))
-                        .item(remind(&t!("post_menu.remind_30m"), Some(30)))
-                        .item(remind(&t!("post_menu.remind_1h"), Some(60)))
-                        .item(remind(&t!("post_menu.remind_2h"), Some(120)))
-                        .item(remind(&t!("post_menu.remind_tomorrow"), None))
-                        .separator()
-                        .item(item(&t!("post_menu.copy_link"), IconName::Link, |this, id, _, cx| {
-                            this.copy_post_link(&id, cx)
-                        }))
-                        .item(item(&t!("post_menu.copy_text"), IconName::Copy, |this, id, _, cx| {
-                            this.copy_post_text(&id, cx)
-                        }))
-                        .item(item(&t!("post_menu.forward"), IconName::Forward, |this, id, window, cx| {
-                            this.open_forward(id, window, cx)
-                        }));
-                    if mine {
-                        let (e, id) = (entity.clone(), pid.clone());
-                        menu = menu
-                            .separator()
-                            .item(PopupMenuItem::new(t!("post_menu.edit")).icon(Icon::new(IconName::Pencil)).on_click(
-                                move |_, window, cx| {
-                                    e.update(cx, |this, cx| this.start_edit(pane, id.clone(), window, cx))
-                                },
-                            ))
-                            .item(item(&t!("common.delete"), IconName::Trash, |this, id, _, cx| {
-                                this.confirm_delete = Some(id);
-                                cx.notify();
-                            }));
-                    }
-                    menu
-                }),
+                .dropdown_menu_with_anchor(Anchor::TopRight, self.post_menu(entity, pane, &post_id, mine)),
         )
+    }
+
+    /// The menu of a message: behind its "more" button, and under a right
+    /// click on the message.
+    pub(super) fn post_menu(
+        &self,
+        entity: &Entity<Self>,
+        pane: Pane,
+        post_id: &str,
+        mine: bool,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
+        let saved = self.is_saved(post_id);
+        let pinned = self.find_post(post_id).is_some_and(|p| p.is_pinned);
+        let root = self.find_post(post_id).map(|p| if p.root_id.is_empty() { p.id.clone() } else { p.root_id.clone() });
+        let following = root.as_deref().is_some_and(|r| self.is_following(r));
+        let crt = self.crt;
+        let (entity, pid) = (entity.clone(), post_id.to_string());
+        move |menu, _, _| {
+            let item =
+                |label: &str, icon: IconName, f: fn(&mut ChatApp, String, &mut Window, &mut Context<ChatApp>)| {
+                    let (entity, pid) = (entity.clone(), pid.clone());
+                    PopupMenuItem::new(label.to_string())
+                        .icon(Icon::new(icon))
+                        .on_click(move |_, window, cx| entity.update(cx, |this, cx| f(this, pid.clone(), window, cx)))
+                };
+            let mut menu = menu.min_w(px(230.));
+            if pane == Pane::Channel {
+                menu = menu.item(item(&t!("post_menu.reply"), IconName::Reply, |this, id, window, cx| {
+                    this.open_thread(id, window, cx)
+                }));
+            }
+            menu = menu
+                .item(item(&t!("post_menu.mark_unread"), IconName::MailOpen, |this, id, _, cx| {
+                    this.mark_unread_from(id, cx)
+                }))
+                .item(item(
+                    &if saved { t!("post_menu.unsave") } else { t!("post_menu.save") },
+                    IconName::Bookmark,
+                    |this, id, _, cx| this.toggle_saved(id, cx),
+                ))
+                .item(item(
+                    &if pinned { t!("post_menu.unpin") } else { t!("post_menu.pin") },
+                    IconName::Pin,
+                    |this, id, _, _| this.toggle_pinned(id),
+                ));
+            if crt {
+                menu = menu.item(item(
+                    &if following { t!("post_menu.unfollow") } else { t!("post_menu.follow") },
+                    if following { IconName::BellOff } else { IconName::Bell },
+                    |this, id, _, cx| this.toggle_follow(id, cx),
+                ));
+            }
+            let remind = |label: &str, minutes: Option<i64>| {
+                let (entity, pid) = (entity.clone(), pid.clone());
+                PopupMenuItem::new(label.to_string())
+                    .icon(Icon::new(IconName::Clock))
+                    .on_click(move |_, _, cx| entity.update(cx, |this, _| this.remind(pid.clone(), minutes)))
+            };
+            menu = menu
+                .separator()
+                .label(t!("post_menu.remind"))
+                .item(remind(&t!("post_menu.remind_30m"), Some(30)))
+                .item(remind(&t!("post_menu.remind_1h"), Some(60)))
+                .item(remind(&t!("post_menu.remind_2h"), Some(120)))
+                .item(remind(&t!("post_menu.remind_tomorrow"), None))
+                .separator()
+                .item(item(&t!("post_menu.copy_link"), IconName::Link, |this, id, _, cx| this.copy_post_link(&id, cx)))
+                .item(item(&t!("post_menu.copy_text"), IconName::Copy, |this, id, _, cx| this.copy_post_text(&id, cx)))
+                .item(item(&t!("post_menu.forward"), IconName::Forward, |this, id, window, cx| {
+                    this.open_forward(id, window, cx)
+                }));
+            if mine {
+                let (e, id) = (entity.clone(), pid.clone());
+                menu = menu
+                    .separator()
+                    .item(PopupMenuItem::new(t!("post_menu.edit")).icon(Icon::new(IconName::Pencil)).on_click(
+                        move |_, window, cx| e.update(cx, |this, cx| this.start_edit(pane, id.clone(), window, cx)),
+                    ))
+                    .item(item(&t!("common.delete"), IconName::Trash, |this, id, _, cx| {
+                        this.confirm_delete = Some(id);
+                        cx.notify();
+                    }));
+            }
+            menu
+        }
     }
 
     /// Zone de saisie encadrée, bouton Envoyer, bandeau de modification
@@ -3646,6 +3662,7 @@ impl ChatApp {
             .children(self.render_emoji_picker(cx))
             .children(self.render_profile_card(cx))
             .children(self.render_link_menu(cx))
+            .children(self.render_context_popup())
             .children(self.render_team_card(cx))
             .children(self.render_add_members(cx))
             .children(self.render_create(cx))
@@ -3820,6 +3837,16 @@ impl ChatApp {
     }
 
     /// Menu d'un lien (clic droit) : copier ou ouvrir l'adresse.
+    /// The menu opened by a right click on a message, where the pointer was.
+    fn render_context_popup(&self) -> Option<AnyElement> {
+        let (menu, at) = self.context_popup.clone()?;
+        Some(
+            deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(div().occlude().child(menu)))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
     fn render_link_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (url, at) = self.link_menu.clone()?;
         let p = self.palette;

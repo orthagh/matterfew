@@ -1365,3 +1365,36 @@ fn a_person_writing_after_their_own_webhook_is_named() {
         assert!(a.same_voice(&webhook, &webhook));
     });
 }
+
+#[test]
+fn a_right_click_on_a_message_opens_its_menu() {
+    use gpui_kit::MouseButton;
+
+    let mut w = demo_app();
+    let id = w.1.read(|a, _| a.posts.iter().map(|v| &v.post).find(|p| !p.is_system()).map(|p| p.id.clone()));
+    let id = id.expect("a message in the demo");
+    w.1.update(|a, window, cx| {
+        // Only a message that is there has a menu.
+        a.open_post_menu(Pane::Channel, "missing".into(), point(px(10.), px(10.)), window, cx);
+        assert!(a.context_popup.is_none());
+        a.open_post_menu(Pane::Channel, id.clone(), point(px(300.), px(200.)), window, cx);
+        assert!(a.context_popup.is_some());
+        a.context_popup = None;
+    });
+
+    // A real right click, on the last messages of the list.
+    let at = w.1.update(|_, window, _| {
+        let size = window.viewport_size();
+        point(size.width / 2., size.height - px(200.))
+    });
+    w.1.simulate_mouse_move(at);
+    w.1.draw();
+    w.1.simulate_mouse_down(at, MouseButton::Right);
+    w.0.run_until_parked();
+    // Nothing yet: the menu waits for the button to be released, so that a
+    // link or an image under the pointer can answer first.
+    w.1.read(|a, _| assert!(a.context_popup.is_none()));
+    w.1.simulate_mouse_up(at, MouseButton::Right);
+    w.0.run_until_parked();
+    w.1.read(|a, _| assert!(a.context_popup.is_some()));
+}

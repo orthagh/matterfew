@@ -10,6 +10,11 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Added
+
+- A right click on a message opens its menu, the one behind its "more"
+  button. A link or an image under the pointer keeps its own menu.
+
 ### Changed
 
 - The colour behind your own messages, a mention or a hovered message runs
