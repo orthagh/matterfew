@@ -12,6 +12,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Changed
 
+- The colour behind your own messages, a mention or a hovered message runs
+  from one edge of the pane to the other, instead of stopping short of both.
 - A direct message no longer shows the other person's profile in a panel on
   its right: the profile opens from their name in the header.
 

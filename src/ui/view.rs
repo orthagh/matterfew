@@ -58,7 +58,7 @@ const HEADER_HEIGHT: f32 = 104.;
 /// Height of the coloured band at the top of a profile card.
 const PROFILE_BANNER: f32 = 62.;
 /// Space left above and below a run of inline replies, outside its panel.
-const THREAD_GAP: f32 = 10.;
+const THREAD_GAP: f32 = 8.;
 
 impl ChatApp {
     // ------------------------------------------------------------------
@@ -1310,15 +1310,17 @@ impl ChatApp {
         let first_new = pane == Pane::Channel && self.first_new_index() == Some(ix);
         // Messages successifs du même auteur (< 5 min, même jour) : en-tête masqué.
         // A lone reply keeps its header: that is where it names its thread.
-        let compact = !new_day
-            && !first_new
-            && !lone_reply
-            && prev.is_some_and(|prev| {
-                self.same_voice(prev, post)
-                    && post.create_at - prev.create_at < 5 * 60 * 1000
-                    && !prev.is_system()
-                    && !post.is_system()
-            });
+        let joins = |before: &Post, after: &Post, after_ix: usize| {
+            day_of(before.create_at) == day_of(after.create_at)
+                && !(pane == Pane::Channel && self.first_new_index() == Some(after_ix))
+                && self.same_voice(before, after)
+                && after.create_at - before.create_at < 5 * 60 * 1000
+                && !before.is_system()
+                && !after.is_system()
+                // A message below the replies of a thread starts afresh.
+                && !(inline_threads && before.is_reply() && !after.is_reply())
+        };
+        let compact = !lone_reply && prev.is_some_and(|prev| joins(prev, post, ix));
 
         let prefix = match pane {
             Pane::Channel => "c",
@@ -1554,6 +1556,9 @@ impl ChatApp {
         // A run of replies is a block of its own: it stands a little apart
         // from the messages around it (`THREAD_GAP`) on a faint panel.
         let inset = in_thread && post.is_reply();
+        // What the user wrote themself, not what a webhook posted under their
+        // account: it is set on a band of its own colour.
+        let my_voice = mine && self.bot_identity(post).is_none();
         let run_end = inset && list.get(ix + 1).is_none_or(|v| v.post.root_id != post.root_id);
         let (gap_top, gap_bottom) = (if lone_reply { THREAD_GAP } else { 0. }, if run_end { THREAD_GAP } else { 0. });
         let line_color = p.link.opacity(0.85);
@@ -1566,7 +1571,7 @@ impl ChatApp {
         } else if post.is_reply() {
             Some(line(if follows_thread { 0. } else { gap_top + 22. }, gap_bottom))
         } else if next_in_thread && !compact {
-            Some(line(AVATAR + gutter, 0.))
+            Some(line(AVATAR + 20., 0.))
         } else {
             None
         };
@@ -1588,7 +1593,7 @@ impl ChatApp {
             p.away.opacity(0.12)
         } else if highlighted {
             p.mention_highlight_bg.opacity(0.18)
-        } else if mine {
+        } else if my_voice {
             p.button_bg.opacity(0.09)
         } else {
             p.center_color.opacity(0.04)
@@ -1774,7 +1779,7 @@ impl ChatApp {
             .when(lone_reply, |el| el.pt(px(gap_top + 30.)))
             .when(!(bot_block && (run_next || then_system)), |el| el.pb_1())
             .when(run_end, |el| el.pb(px(gap_bottom + 6.)))
-            .when(mine && !highlighted && !inset, |el| el.bg(p.button_bg.opacity(0.05)))
+            .when(my_voice && !highlighted && !inset, |el| el.bg(p.button_bg.opacity(0.05)))
             .when(highlighted && !inset, |el| el.bg(p.mention_highlight_bg.opacity(0.18)))
             .when(being_edited && !inset, |el| el.bg(p.away.opacity(0.12)))
             .when(!highlighted && !being_edited && !inset, |el| el.hover(|s| s.bg(p.hover())))
@@ -3302,7 +3307,7 @@ impl ChatApp {
                         move |b| b.label(label.clone()).bg(bg).text_color(fg).border_color(bg).shadow_md()
                     })
                     // Pas d'espace imposé entre les lignes : chaque message gère le sien.
-                    .with_row_style(StyleRefinement::default().pb(px(0.))),
+                    .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.))),
                 )
                 .child(swallow_wheel_at_tail(self.scroller.clone()))
                 .children(toast)
@@ -3419,7 +3424,7 @@ impl ChatApp {
                             entity.read(cx).render_post(&entity, Pane::Thread, ix, cx)
                         })
                         .jump_button(false)
-                        .with_row_style(StyleRefinement::default().pb(px(0.))),
+                        .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.))),
                     ),
                 )
                 .child(self.render_composer(Pane::Thread, cx))
