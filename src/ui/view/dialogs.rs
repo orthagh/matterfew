@@ -1356,7 +1356,7 @@ impl ChatApp {
                 .child(
                     div().w(px(22.)).flex().justify_center().child(Icon::new(IconName::MessagesSquare).size(px(17.))),
                 )
-                .child(div().flex_1().when(unread > 0, |el| el.font_semibold()).child(t!("threads.sidebar")))
+                .child(div().flex_1().when(unread > 0, |el| el.font_bold()).child(t!("threads.sidebar")))
                 .when(mentions > 0 || unread > 0, |el| {
                     let (bg, fg, n) = if mentions > 0 {
                         (p.mention_bg, p.mention_color, mentions)

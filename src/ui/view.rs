@@ -571,7 +571,9 @@ impl ChatApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .when(unread, |el| el.font_semibold())
+                        // Unread: the heaviest weight of the text font, a clear
+                        // step above the channel on screen.
+                        .when(unread, |el| el.font_bold())
                         .child(self.channel_title(channel)),
                 )
                 .children(channel.direct_partner(self.me_id()).and_then(|partner| self.status_emoji(&partner, 15., cx)))
@@ -6044,7 +6046,7 @@ impl ChatApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(state.shows_unread(), |el| el.font_semibold())
+                            .when(state.shows_unread(), |el| el.font_bold())
                             .child(self.channel_title(channel)),
                     )
                     .when(state.mentions > 0, |el| {
