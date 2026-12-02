@@ -328,7 +328,7 @@ impl Demo {
                 file("f-d4", &t!("demo.files.dashboard"), "image/png", 990_000, 1440, 960),
                 file("f-d5", &t!("demo.files.banner"), "image/jpeg", 300_000, 2400, 800),
                 file("f-d6", &t!("demo.files.card"), "image/png", 520_000, 1200, 1500),
-                file("f-d7", &t!("demo.files.badge"), "image/png", 12_000, 240, 160),
+                file("f-d7", &t!("demo.files.badge"), "image/gif", 12_000, 240, 160),
             ],
         );
         demo.add_with_files(
@@ -867,7 +867,10 @@ fn handle(cmd: Command, demo: &mut Demo, send: &impl Fn(Event)) {
             }
         }
         Command::LoadTeamUnreads => {}
-        Command::LoadPreview { file_id } => {
+        Command::LoadPreview { file_id, animated: true } => {
+            send(Event::FilePreview { file_id, bytes: Arc::new(animated_gif(240, 160)) });
+        }
+        Command::LoadPreview { file_id, animated: false } => {
             let seed = file_id.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
             // Aperçu aux proportions du fichier, comme celui du serveur.
             let (w, h) = demo
@@ -888,7 +891,13 @@ fn handle(cmd: Command, demo: &mut Demo, send: &impl Fn(Event)) {
             send(Event::PdfPages { file_id, result });
         }
         Command::LoadFullImage { file_id } => {
-            let bytes = bmp(1600, 900, 0x1c58d9, 0xffbc1f);
+            let gif = demo
+                .posts
+                .values()
+                .flatten()
+                .flat_map(|p| p.metadata.files.iter())
+                .any(|f| f.id == file_id && f.plays_animated());
+            let bytes = if gif { animated_gif(240, 160) } else { bmp(1600, 900, 0x1c58d9, 0xffbc1f) };
             send(Event::FullImage { file_id, result: Ok(Arc::new(bytes)) });
         }
         Command::Download { file, open } => {
@@ -1326,6 +1335,27 @@ fn file(id: &str, name: &str, mime: &str, size: i64, width: i64, height: i64) ->
 
 /// Petite image BMP en dégradé (aperçus et logos de la démo, sans
 /// dépendre d'un encodeur d'images).
+/// A GIF of a few frames: a bar sweeping across, for the animated attachment.
+fn animated_gif(width: u32, height: u32) -> Vec<u8> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    use image::{Delay, Frame, Rgba, RgbaImage};
+    const FRAMES: u32 = 8;
+    let mut out = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut out);
+        let _ = encoder.set_repeat(Repeat::Infinite);
+        let frames = (0..FRAMES).map(|i| {
+            let bar = width * i / FRAMES..width * (i + 1) / FRAMES;
+            let image = RgbaImage::from_fn(width, height, |x, _| {
+                if bar.contains(&x) { Rgba([0xff, 0xbc, 0x1f, 0xff]) } else { Rgba([0x1c, 0x58, 0xd9, 0xff]) }
+            });
+            Frame::from_parts(image, 0, 0, Delay::from_numer_denom_ms(120, 1))
+        });
+        let _ = encoder.encode_frames(frames);
+    }
+    out
+}
+
 fn bmp(width: u32, height: u32, from: u32, to: u32) -> Vec<u8> {
     let row = (width * 3).div_ceil(4) * 4;
     let size = 54 + row * height;

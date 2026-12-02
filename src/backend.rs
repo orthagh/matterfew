@@ -159,9 +159,10 @@ pub enum Command {
         bookmark_id: String,
     },
     LoadTeamUnreads,
-    /// Aperçu d'une image jointe.
+    /// Aperçu d'une image jointe ; `animated` : le fichier lui-même (GIF).
     LoadPreview {
         file_id: String,
+        animated: bool,
     },
     /// Image complète, pour la visionneuse.
     LoadFullImage {
@@ -1050,16 +1051,21 @@ async fn handle(cmd: Command, ctx: &Ctx) -> Result<()> {
             let unreads = client.team_unreads().await?;
             ctx.emit(Event::TeamUnreads(unreads)).await;
         }
-        Command::LoadPreview { file_id } => {
+        Command::LoadPreview { file_id, animated } => {
             // Certaines images n'ont pas d'aperçu (GIF, SVG, très petites, anciennes) :
             // miniature, puis fichier complet. Jamais d'erreur affichée pour un aperçu.
-            let bytes = match client.file_preview(&file_id).await {
-                Ok(b) => Ok(b),
-                Err(_) => match client.file_thumbnail(&file_id).await {
+            // A GIF's preview is a still frame: the file itself plays.
+            let mut bytes =
+                if animated { client.file_content(&file_id).await } else { Err(anyhow::anyhow!("still image")) };
+            if bytes.is_err() {
+                bytes = match client.file_preview(&file_id).await {
                     Ok(b) => Ok(b),
-                    Err(_) => client.file_content(&file_id).await,
-                },
-            };
+                    Err(_) => match client.file_thumbnail(&file_id).await {
+                        Ok(b) => Ok(b),
+                        Err(_) => client.file_content(&file_id).await,
+                    },
+                };
+            }
             match bytes {
                 Ok(bytes) => ctx.emit(Event::FilePreview { file_id, bytes: Arc::new(bytes) }).await,
                 Err(_) => ctx.emit(Event::PreviewFailed { file_id }).await,

@@ -23,6 +23,12 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
   its right: the profile opens from their name in the header.
 - Channels with unread messages are set in bold in the sidebar.
 
+### Fixed
+
+- Animated GIFs play: attached ones (shown from the file itself, the
+  server's preview being a still frame), in the image viewer and in link
+  previews.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

@@ -193,7 +193,7 @@ demo:
     dashboard: "dashboard.png"
     banner: "banner.jpg"
     card: "card.png"
-    badge: "badge.png"
+    badge: "badge.gif"
     home_v2: "home-v2.png"
     perf_report: "performance-report.pdf"
     measurements: "measurements.csv"

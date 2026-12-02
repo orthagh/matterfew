@@ -2596,9 +2596,13 @@ impl ChatApp {
     /// boîte vide de la même taille, pour que la ligne ne saute pas).
     fn external_image(&self, url: &str, w: f32, h: f32, p: &Palette) -> AnyElement {
         match self.external_images.get(url) {
-            Some(image) => {
-                img(image.clone()).w(px(w)).h(px(h)).object_fit(ObjectFit::Contain).rounded(px(4.)).into_any_element()
-            }
+            Some(image) => img(image.clone())
+                .id(SharedString::from(format!("external-{url}")))
+                .w(px(w))
+                .h(px(h))
+                .object_fit(ObjectFit::Contain)
+                .rounded(px(4.))
+                .into_any_element(),
             None => div().w(px(w)).h(px(h)).rounded(px(4.)).bg(p.center_color.opacity(0.05)).into_any_element(),
         }
     }
@@ -2824,8 +2828,13 @@ impl ChatApp {
             let id = SharedString::from(format!("{key}-{ix}"));
             if file.is_image() && !self.failed_previews.contains(&file.id) {
                 let (w, h) = image_box(file.width, file.height);
+                // An image with an id keeps its frame: animated GIFs play.
                 let preview: AnyElement = match self.previews.get(&file.id) {
-                    Some(image) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                    Some(image) => img(image.clone())
+                        .id(SharedString::from(format!("preview-{}", file.id)))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
                     None => div()
                         .size_full()
                         .flex()
@@ -5312,9 +5321,11 @@ impl ChatApp {
         let p = self.palette;
         let entity = cx.entity();
         let face: AnyElement = match self.previews.get(&f.id) {
-            Some(image) if f.is_image() => {
-                img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()
-            }
+            Some(image) if f.is_image() => img(image.clone())
+                .id(SharedString::from(format!("tile-{}", f.id)))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
             _ => div()
                 .size_full()
                 .flex()
@@ -6363,7 +6374,11 @@ impl ChatApp {
                     // Pixels de l'image ramenés en pixels d'écran : jamais plus grande
                     // que nature ; réduite seulement si elle dépasse la fenêtre.
                     let (w, h) = (viewer.file.width as f32, viewer.file.height as f32);
-                    let picture = img(image.clone()).object_fit(ObjectFit::Contain).max_w_full().max_h_full();
+                    let picture = img(image.clone())
+                        .id("viewer-picture")
+                        .object_fit(ObjectFit::Contain)
+                        .max_w_full()
+                        .max_h_full();
                     if w > 0. && h > 0. {
                         picture.w(px(w / self.scale)).h(px(h / self.scale))
                     } else {

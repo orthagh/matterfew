@@ -1398,3 +1398,17 @@ fn a_right_click_on_a_message_opens_its_menu() {
     w.0.run_until_parked();
     w.1.read(|a, _| assert!(a.context_popup.is_some()));
 }
+
+#[test]
+fn e2e_gif_joint_anime() {
+    // Le GIF joint est affiché depuis le fichier lui-même, toutes ses images,
+    // et non depuis l'aperçu fixe du serveur.
+    use image::AnimationDecoder as _;
+    let mut w = demo_app();
+    w.1.update(|a, _, cx| a.select_channel("design".into(), cx));
+    wait_for(&w, "aperçu du GIF", |a| a.previews.contains_key("f-d7"));
+    let image = w.1.read(|a, _| a.previews["f-d7"].clone());
+    assert_eq!(image.format(), gpui_kit::ImageFormat::Gif);
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(image.bytes())).unwrap();
+    assert!(decoder.into_frames().count() > 1, "plusieurs images");
+}

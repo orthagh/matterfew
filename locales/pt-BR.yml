@@ -193,7 +193,7 @@ demo:
     dashboard: "painel.png"
     banner: "banner.jpg"
     card: "cartao.png"
-    badge: "selo.png"
+    badge: "selo.gif"
     home_v2: "inicio-v2.png"
     perf_report: "relatorio-desempenho.pdf"
     measurements: "medicoes.csv"

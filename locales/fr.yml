@@ -193,7 +193,7 @@ demo:
     dashboard: "tableau-de-bord.png"
     banner: "bandeau.jpg"
     card: "carte.png"
-    badge: "pastille.png"
+    badge: "pastille.gif"
     home_v2: "accueil-v2.png"
     perf_report: "rapport-performances.pdf"
     measurements: "mesures.csv"

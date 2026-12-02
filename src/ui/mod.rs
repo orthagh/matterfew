@@ -1953,15 +1953,15 @@ impl ChatApp {
                 self.send(Command::LoadEmoji { id, name });
             }
         }
-        let wanted: Vec<String> = posts
+        let wanted: Vec<(String, bool)> = posts
             .into_iter()
             .flat_map(|p| p.metadata.files.iter())
             .filter(|f| f.is_image() && !self.requested_previews.contains(&f.id))
-            .map(|f| f.id.clone())
+            .map(|f| (f.id.clone(), f.plays_animated()))
             .collect();
-        for file_id in wanted {
+        for (file_id, animated) in wanted {
             self.requested_previews.insert(file_id.clone());
-            self.send(Command::LoadPreview { file_id });
+            self.send(Command::LoadPreview { file_id, animated });
         }
     }
 
@@ -4057,14 +4057,14 @@ impl ChatApp {
                 history.loading = false;
             }
             Event::ChannelFiles { channel_id, files } => {
-                let wanted: Vec<String> = files
+                let wanted: Vec<(String, bool)> = files
                     .iter()
                     .filter(|f| f.is_image() && !self.requested_previews.contains(&f.id))
-                    .map(|f| f.id.clone())
+                    .map(|f| (f.id.clone(), f.plays_animated()))
                     .collect();
-                for file_id in wanted {
+                for (file_id, animated) in wanted {
                     self.requested_previews.insert(file_id.clone());
-                    self.send(Command::LoadPreview { file_id });
+                    self.send(Command::LoadPreview { file_id, animated });
                 }
                 self.channel_files.insert(channel_id, files);
             }

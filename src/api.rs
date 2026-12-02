@@ -230,6 +230,13 @@ impl FileInfo {
             || matches!(self.extension.to_lowercase().as_str(), "mp4" | "webm" | "mov" | "mkv" | "avi")
     }
 
+    /// An animated GIF small enough to be shown whole in the message list
+    /// (the server's preview of a GIF is a still JPEG of its first frame).
+    pub fn plays_animated(&self) -> bool {
+        const MAX_ANIMATED: i64 = 8 * 1024 * 1024;
+        (self.mime_type == "image/gif" || self.extension.eq_ignore_ascii_case("gif")) && self.size <= MAX_ANIMATED
+    }
+
     pub fn is_image(&self) -> bool {
         self.mime_type.starts_with("image/")
             || matches!(self.extension.to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
