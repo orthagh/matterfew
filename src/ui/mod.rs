@@ -3116,6 +3116,7 @@ impl ChatApp {
         };
         match scene.as_str() {
             "bots" => self.select_channel("backend".into(), cx),
+            "design" => self.select_channel("design".into(), cx),
             "edition" => {
                 self.select_channel("backend".into(), cx);
                 after(self, 700, window, cx, |this, window, cx| {

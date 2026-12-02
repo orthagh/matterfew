@@ -6402,7 +6402,9 @@ impl ChatApp {
                 .top_0()
                 .left_0()
                 .size_full()
-                .bg(black().opacity(0.9))
+                // Opaque: through a translucent backdrop, GPUI's renderer lets
+                // the rounded corners and shadows below come out white.
+                .bg(self.palette.center_bg.blend(black().opacity(0.9)))
                 .text_color(light)
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                     if ev.keystroke.key == "escape" {

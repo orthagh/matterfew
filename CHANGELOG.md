@@ -28,6 +28,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - Animated GIFs play: attached ones (shown from the file itself, the
   server's preview being a still frame), in the image viewer and in link
   previews.
+- The image viewer no longer lets white specks through from behind it, at
+  the corners of images and of the "New messages" notice.
 
 ## [0.6.0] - 2026-11-30
 
