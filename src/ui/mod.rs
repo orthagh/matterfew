@@ -187,6 +187,8 @@ pub(crate) enum Drawer {
 }
 
 /// En dessous : barre latérale des canaux dans un tiroir.
+/// Side of a team's icon in the team bar.
+pub(crate) const TEAM_ICON: f32 = 40.;
 pub(crate) const NARROW_SIDEBAR: f32 = 860.;
 /// En dessous : membres dans un tiroir, fil et panneaux flottants.
 pub(crate) const NARROW_PANELS: f32 = 1150.;
@@ -4030,8 +4032,14 @@ impl ChatApp {
                 }
             }
             Event::TeamIcon { team_id, bytes } => {
-                if let Some(format) = image_format(&bytes) {
-                    self.team_icons.insert(team_id, Arc::new(Image::from_bytes(format, bytes.to_vec())));
+                // Made at the size of the tile in screen pixels: shrunk by the
+                // graphics card instead, a logo comes out jagged.
+                let side = (TEAM_ICON * self.scale.max(1.)).round() as u32;
+                let icon = crate::thumbs::square_png(&bytes, side)
+                    .map(|png| Image::from_bytes(ImageFormat::Png, png))
+                    .or_else(|| image_format(&bytes).map(|format| Image::from_bytes(format, bytes.to_vec())));
+                if let Some(icon) = icon {
+                    self.team_icons.insert(team_id, Arc::new(icon));
                 }
             }
             Event::TeamUnreads(list) => {

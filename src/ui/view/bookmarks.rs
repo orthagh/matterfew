@@ -155,10 +155,7 @@ impl ChatApp {
                         })
                 }))
                 .child(
-                    Button::new("bm-add")
-                        .icon(Icon::new(IconName::Plus))
-                        .xsmall()
-                        .ghost()
+                    super::plus_button("bm-add", p.center_color, 24.)
                         .accessibility_label(t!("bookmarks.add"))
                         .tooltip(t!("bookmarks.add"))
                         .on_click(cx.listener(move |this, _, window, cx| {

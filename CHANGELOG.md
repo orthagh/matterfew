@@ -24,6 +24,10 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - A direct message no longer shows the other person's profile in a panel on
   its right: the profile opens from their name in the header.
 - Channels with unread messages are set in bold in the sidebar.
+- Team icons are larger and fill their tile, the open team wears a ring in
+  the accent colour, and logos are no longer jagged.
+- Plus buttons (teams, sidebar, direct messages, members, bookmarks) share
+  one quieter look: a faint plus, with no tile behind it until hovered.
 - "Go to a channel" finds a person by first name, last name or nickname as
   well as by username, and shows their name beside a username.
 - Suggestions after an at sign show the person's name beside their

@@ -294,8 +294,8 @@ impl ChatApp {
             .role(Role::Button)
             .aria_label(t!("servers.switch", host = host).to_string())
             .flex_none()
-            .size(px(44.))
-            .p(px(5.))
+            .size(px(super::TEAM_ICON + 8.))
+            .p(px(4.))
             .cursor_pointer()
             .opacity(0.7)
             .hover(|s| s.opacity(1.))
@@ -340,12 +340,7 @@ impl ChatApp {
         // Under the teams: one more team, or one more server.
         let add_button = {
             let entity = cx.entity();
-            Button::new("team-bar-add")
-                .icon(Icon::new(IconName::Plus).size(px(20.)).text_color(p.sidebar_text))
-                .rounded(px(12.))
-                .with_size(px(40.))
-                .ghost()
-                .bg(p.sidebar_text.opacity(0.1))
+            plus_button("team-bar-add", p.sidebar_text, 32.)
                 .accessibility_label(t!("servers.add_tooltip"))
                 .tooltip(t!("servers.add_tooltip"))
                 .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
@@ -369,8 +364,8 @@ impl ChatApp {
                 .h_full()
                 .flex_none()
                 .items_center()
-                .gap_3()
-                .pt_4()
+                .gap_2()
+                .pt_3()
                 .bg(tb)
                 .border_r_1()
                 .border_color(p.border())
@@ -391,16 +386,17 @@ impl ChatApp {
                         self.team_unreads.get(&team.id).copied().unwrap_or((false, 0))
                     };
                     let face: AnyElement = match self.team_icons.get(&team.id) {
+                        // The image fills the tile, on white for a logo with a
+                        // transparent background.
                         Some(icon) => div()
                             .size_full()
-                            .rounded(px(6.))
+                            .rounded(px(9.))
                             .bg(white())
-                            .p(px(3.))
-                            .child(img(icon.clone()).size_full().object_fit(ObjectFit::Contain))
+                            .child(img(icon.clone()).size_full().rounded(px(9.)).object_fit(ObjectFit::Cover))
                             .into_any_element(),
                         None => div()
                             .size_full()
-                            .rounded(px(6.))
+                            .rounded(px(9.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -423,13 +419,15 @@ impl ChatApp {
                         })
                         .flex_none()
                         .relative()
-                        .size(px(44.))
-                        .p(px(3.))
+                        .size(px(super::TEAM_ICON + 8.))
+                        .p(px(2.))
                         .rounded(px(13.))
                         .border_2()
-                        .border_color(if active { p.sidebar_text } else { transparent_black() })
+                        // The open team wears a ring in the accent colour, clear
+                        // of its icon. The others are shown in full, not dimmed.
+                        .border_color(if active { p.button_bg } else { transparent_black() })
                         .cursor_pointer()
-                        .when(!active, |el| el.opacity(if unread || mentions > 0 { 1.0 } else { 0.62 }))
+                        .when(!active, |el| el.hover(|s| s.border_color(p.sidebar_text.opacity(0.28))))
                         .child(face)
                         // Mentions : compteur ; sinon simple pastille de non-lus.
                         .when(mentions > 0, |el| {
@@ -478,15 +476,15 @@ impl ChatApp {
                             move |window, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.select_team(id.clone(), cx)));
-                    // Pilule au bord gauche : haute pour l'équipe affichée, courte si non-lus.
-                    let pill = (active || unread || mentions > 0).then(|| {
-                        let h = if active { 34. } else { 10. };
+                    // A short mark on the edge for a team with something unread:
+                    // the ring already tells which team is open.
+                    let pill = (unread || mentions > 0).then(|| {
                         div()
                             .absolute()
                             .left_0()
-                            .top(px((44. - h) / 2.))
+                            .top(px((super::TEAM_ICON + 8. - 10.) / 2.))
                             .w(px(4.))
-                            .h(px(h))
+                            .h(px(10.))
                             .rounded_r(px(4.))
                             .bg(p.sidebar_text)
                     });
@@ -800,10 +798,7 @@ impl ChatApp {
                 .children(options)
                 .when(dm_section, |el| {
                     el.child(
-                        Button::new("dm-new")
-                            .icon(Icon::new(IconName::Plus).text_color(p.sidebar_text))
-                            .ghost()
-                            .xsmall()
+                        plus_button("dm-new", p.sidebar_text, 24.)
                             .accessibility_label(t!("direct.tooltip"))
                             .tooltip(t!("direct.tooltip"))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -836,15 +831,10 @@ impl ChatApp {
             .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize));
 
         let open_team = cx.listener(|this, _, _, cx| this.open_team_card(cx));
-        // Gros bouton « + » : créer un canal, une catégorie, inviter quelqu'un.
+        // The plus of the sidebar: a new channel, a new category, an invitation.
         let create_button = {
             let entity = cx.entity();
-            Button::new("sidebar-create")
-                .icon(Icon::new(IconName::Plus).size(px(18.)).text_color(p.sidebar_header_text))
-                .rounded(px(8.))
-                .with_size(px(32.))
-                .ghost()
-                .bg(p.sidebar_header_text.opacity(0.1))
+            plus_button("sidebar-create", p.sidebar_header_text, 32.)
                 .accessibility_label(t!("sidebar.create_tooltip"))
                 .tooltip(t!("sidebar.create_tooltip"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -4457,12 +4447,7 @@ impl ChatApp {
                         .when(self.channels.get(channel_id).is_some_and(|c| !c.channel.is_group()), |el| {
                             let id = channel_id.clone();
                             el.child(
-                                Button::new("members-add")
-                                    .icon(Icon::new(IconName::Plus).size(px(18.)))
-                                    .rounded(px(8.))
-                                    .with_size(px(30.))
-                                    .ghost()
-                                    .bg(p.center_color.opacity(0.08))
+                                plus_button("members-add", p.center_color, 32.)
                                     .accessibility_label(t!("channel_menu.add_members"))
                                     .tooltip(t!("channel_menu.add_members"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -7425,6 +7410,17 @@ fn image_menu(
 }
 
 /// A server as the user knows it: its host, without scheme or trailing slash.
+/// A plus that adds something (a team, a channel, a member, a bookmark…).
+/// They all look the same: faint, half the size of their button, with no tile
+/// behind them until hovered. `size` is that of the button.
+pub(crate) fn plus_button(id: impl Into<ElementId>, colour: Hsla, size: f32) -> Button {
+    Button::new(id)
+        .icon(Icon::new(IconName::Plus).size(px(size / 2.)).text_color(colour.opacity(0.5)))
+        .rounded(px(size * 0.3))
+        .with_size(px(size))
+        .ghost()
+}
+
 fn server_host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.trim_start_matches("www.").trim_end_matches('/').to_string()
