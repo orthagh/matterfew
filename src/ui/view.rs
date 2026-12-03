@@ -7349,10 +7349,19 @@ fn bot_summary(post: &Post) -> (String, Option<String>) {
             if title.is_empty() || a.title_link.is_empty() { title } else { format!("[{title}]({})", a.title_link) };
         let parts: Vec<String> = [first_line(&a.pretext), title].into_iter().filter(|s| !s.is_empty()).collect();
         let summary = if parts.is_empty() {
-            [first_line(&a.text), first_line(&a.fallback), first_line(&post.message)]
-                .into_iter()
-                .find(|s| !s.is_empty())
-                .unwrap_or_default()
+            // Last, for an attachment made of fields alone: its author, or the
+            // first of its fields.
+            let field = a.fields.first().map(|f| format!("{} {}", f.title.trim(), first_line(&f.value)));
+            [
+                first_line(&a.text),
+                first_line(&a.fallback),
+                first_line(&post.message),
+                first_line(&a.author_name),
+                first_line(field.as_deref().unwrap_or_default()),
+            ]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
         } else {
             parts.join(" — ")
         };
@@ -7383,6 +7392,29 @@ mod bot_tests {
         assert!(summary.contains("glpi/glpi#12"), "{summary}");
         // Un message ordinaire n'est pas un bot.
         assert!(!Post { message: "salut".into(), ..Default::default() }.is_bot_post());
+    }
+
+    /// A webhook notification as the server returns it: no message, and an
+    /// attachment whose fields it wrote as `null`. It used to come out blank.
+    #[test]
+    fn a_webhook_attachment_without_fields_has_a_summary() {
+        let post = Post {
+            props: serde_json::json!({ "from_webhook": "true", "attachments": [{
+                "id": 0, "fallback": "", "color": "#2f9e44", "pretext": "", "author_name": "",
+                "title": "Ticket #1234", "title_link": "https://x/1234", "text": "A new ticket",
+                "fields": null, "image_url": "", "thumb_url": "", "footer": "", "ts": null
+            }] }),
+            ..Default::default()
+        };
+        let (summary, colour) = bot_summary(&post);
+        assert_eq!(summary, "[Ticket #1234](https://x/1234)");
+        assert_eq!(colour.as_deref(), Some("#2f9e44"));
+        // Made of fields alone: the first of them stands for it.
+        let fields = Post {
+            props: serde_json::json!({ "attachments": [{ "fields": [{ "title": "Status", "value": "Solved" }] }] }),
+            ..Default::default()
+        };
+        assert_eq!(bot_summary(&fields).0, "Status Solved");
     }
 }
 

@@ -35,6 +35,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- Webhook notifications whose attachment has no fields came out blank, with
+  only their time: the server writes such an empty list as `null`.
 - Animated GIFs play: attached ones (shown from the file itself, the
   server's preview being a still frame), in the image viewer and in link
   previews.

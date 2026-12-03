@@ -1,53 +1,74 @@
-//! Contenus enrichis d'un message :
-//! - pièces jointes des intégrations (`post.props.attachments`, format
-//!   « Slack » utilisé par GitLab, Jenkins, les webhooks…) ;
-//! - aperçus de liens fournis par le serveur (`post.metadata.embeds`).
+//! Rich contents of a message:
+//! - integration attachments (`post.props.attachments`, the "Slack" format
+//!   used by GitLab, Jenkins, webhooks…);
+//! - link previews supplied by the server (`post.metadata.embeds`).
 //!
-//! Seulement la lecture des données ; le rendu est dans `ui/view.rs`.
+//! Reading the data only; it is drawn in `ui/view.rs`.
 
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::Post;
 
+/// Read leniently, value by value: what integrations send is loose, and the
+/// server itself writes `null` for what a webhook left out (`"fields": null`
+/// for an attachment without fields). One odd value must not cost the rest.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Attachment {
+    #[serde(deserialize_with = "any_to_string")]
     pub fallback: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub color: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub pretext: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub author_name: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub author_link: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub title: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub title_link: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub text: String,
+    #[serde(deserialize_with = "list_of_readable")]
     pub fields: Vec<Field>,
+    #[serde(deserialize_with = "any_to_string")]
     pub image_url: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub thumb_url: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub footer: String,
+    #[serde(deserialize_with = "list_of_readable")]
     pub actions: Vec<Action>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Field {
+    #[serde(deserialize_with = "any_to_string")]
     pub title: String,
-    /// Texte ou nombre selon les intégrations.
+    /// Text or a number, depending on the integration.
     #[serde(deserialize_with = "any_to_string")]
     pub value: String,
+    #[serde(deserialize_with = "any_to_bool")]
     pub short: bool,
 }
 
-/// Bouton d'un message interactif (`POST /posts/{id}/actions/{action_id}`).
+/// Button of an interactive message (`POST /posts/{id}/actions/{action_id}`).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Action {
+    #[serde(deserialize_with = "any_to_string")]
     pub id: String,
+    #[serde(deserialize_with = "any_to_string")]
     pub name: String,
-    /// "button" (ou vide) ; les listes déroulantes ("select") ne sont pas gérées.
-    #[serde(rename = "type")]
+    /// "button" (or empty); drop-down lists ("select") are not handled.
+    #[serde(rename = "type", deserialize_with = "any_to_string")]
     pub kind: String,
     /// "default", "primary", "success", "good", "warning", "danger"…
+    #[serde(deserialize_with = "any_to_string")]
     pub style: String,
 }
 
@@ -59,12 +80,33 @@ fn any_to_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
     })
 }
 
-/// Pièces jointes d'intégration d'un message (vide s'il n'y en a pas).
+/// `true`, or "true" as some integrations write it; anything else is false.
+fn any_to_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Bool(b) => b,
+        Value::String(s) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    })
+}
+
+/// The items of a list that can be read; `null`, or anything but a list, is
+/// an empty one.
+fn list_of_readable<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(readable(&Value::deserialize(d)?))
+}
+
+fn readable<T: serde::de::DeserializeOwned>(list: &Value) -> Vec<T> {
+    let Value::Array(items) = list else { return Vec::new() };
+    items.iter().filter_map(|item| T::deserialize(item).ok()).collect()
+}
+
+/// Integration attachments of a message (none if it has none).
 pub fn attachments(post: &Post) -> Vec<Attachment> {
-    post.props
-        .get("attachments")
-        .and_then(|v| serde_json::from_value::<Vec<Attachment>>(v.clone()).ok())
-        .unwrap_or_default()
+    post.props.get("attachments").map(readable).unwrap_or_default()
 }
 
 /// What happened to an issue or a pull request, as told by the GitHub plugin.
@@ -264,6 +306,45 @@ mod tests {
             "props": props, "metadata": metadata
         }))
         .unwrap()
+    }
+
+    /// An attachment as the server sends it back when the webhook gave no
+    /// fields: the list is `null`, not missing. So are other values an
+    /// integration leaves out.
+    #[test]
+    fn an_attachment_with_null_values_is_still_read() {
+        let post = post_with(
+            json!({ "attachments": [{
+                "id": 0, "fallback": "", "color": "#2f9e44", "pretext": "", "author_name": null,
+                "author_link": "", "author_icon": "", "title": "Ticket #1234", "title_link": "https://x/1234",
+                "text": "A new ticket", "fields": null, "image_url": "", "thumb_url": "", "footer": "",
+                "footer_icon": "", "ts": null
+            }] }),
+            json!({}),
+        );
+        let found = attachments(&post);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].title.as_str(), found[0].text.as_str()), ("Ticket #1234", "A new ticket"));
+        assert!(found[0].fields.is_empty());
+    }
+
+    /// One attachment that cannot be read does not take the others with it,
+    /// and a field written loosely (a number, "true") is still a field.
+    #[test]
+    fn a_malformed_attachment_does_not_hide_the_others() {
+        let post = post_with(
+            json!({ "attachments": [
+                "not an attachment",
+                { "title": 42, "fields": [null, { "title": "Priority", "value": 3, "short": "true" }, "x"],
+                  "actions": null },
+            ] }),
+            json!({}),
+        );
+        let found = attachments(&post);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "42");
+        assert_eq!(found[0].fields, vec![Field { title: "Priority".into(), value: "3".into(), short: true }]);
+        assert!(found[0].actions.is_empty());
     }
 
     #[test]
