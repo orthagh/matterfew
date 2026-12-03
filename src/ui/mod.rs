@@ -4908,9 +4908,7 @@ fn person_rank(user: &User, query: &str) -> Option<u8> {
 /// already: the list may show usernames, and a search by name must be seen
 /// to have found the right person.
 pub(crate) fn other_name(user: &User, shown: &str) -> Option<String> {
-    let full = format!("{} {}", user.first_name, user.last_name);
-    let full = full.trim();
-    (!full.is_empty() && full != shown).then(|| full.to_string())
+    Some(user.real_name()).filter(|name| !name.is_empty() && name != shown)
 }
 
 /// An image as PNG, whatever its format (the first frame of an animation).
@@ -5134,6 +5132,9 @@ mod slug_tests {
         // The name is shown beside a username, not beside itself.
         assert_eq!(super::other_name(&user, "flegastelois").as_deref(), Some("François Legastelois"));
         assert_eq!(super::other_name(&user, "François Legastelois"), None);
+        // Without first and last name, the nickname is what a person is called.
+        let nicknamed = crate::api::User { first_name: String::new(), last_name: String::new(), ..user.clone() };
+        assert_eq!(nicknamed.real_name(), "Fanch");
     }
 
     #[test]

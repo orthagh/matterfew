@@ -1124,7 +1124,9 @@ async fn handle(cmd: Command, ctx: &Ctx) -> Result<()> {
                     .take(10)
                     .map(|u| Suggestion {
                         label: format!("@{}", u.username),
-                        detail: u.display_name(),
+                        // The server finds a person by any of their names: the
+                        // one beside the username says which person it is.
+                        detail: u.real_name(),
                         insert: format!("@{} ", u.username),
                         user_id: Some(u.id.clone()),
                         glyph: None,

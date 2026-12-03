@@ -12,6 +12,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Added
 
+- A plus button at the top of the list of members adds someone to the
+  channel.
 - A right click on a message opens its menu, the one behind its "more"
   button. A link or an image under the pointer keeps its own menu.
 
@@ -24,6 +26,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - Channels with unread messages are set in bold in the sidebar.
 - "Go to a channel" finds a person by first name, last name or nickname as
   well as by username, and shows their name beside a username.
+- Suggestions after an at sign show the person's name beside their
+  username; those of the search field find a person by any of their names.
 
 ### Fixed
 

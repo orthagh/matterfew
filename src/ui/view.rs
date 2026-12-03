@@ -4449,6 +4449,26 @@ impl ChatApp {
                         .child(div().title_size().font_bold().title_font().child(t!("members.title")))
                         .when(total > 0, |el| {
                             el.child(div().secondary_size().text_color(p.muted()).child(total.to_string()))
+                        })
+                        .child(div().flex_1())
+                        // Adding someone: the same window as "Add members" in
+                        // the menu of the channel. Not in a group message,
+                        // whose members cannot change.
+                        .when(self.channels.get(channel_id).is_some_and(|c| !c.channel.is_group()), |el| {
+                            let id = channel_id.clone();
+                            el.child(
+                                Button::new("members-add")
+                                    .icon(Icon::new(IconName::Plus).size(px(18.)))
+                                    .rounded(px(8.))
+                                    .with_size(px(30.))
+                                    .ghost()
+                                    .bg(p.center_color.opacity(0.08))
+                                    .accessibility_label(t!("channel_menu.add_members"))
+                                    .tooltip(t!("channel_menu.add_members"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_add_members(id.clone(), window, cx)
+                                    })),
+                            )
                         }),
                 )
                 .when(ids.is_empty(), |el| el.child(div().p_4().text_color(p.muted()).child(t!("common.loading"))))
@@ -4723,24 +4743,19 @@ impl ChatApp {
         let lower = crate::fuzzy::fold(&word);
 
         if let Some(prefix) = word.strip_prefix("from:").or_else(|| word.strip_prefix('@')) {
-            // Personnes : les connues dont le nom ou l'identifiant correspond.
-            let prefix = crate::fuzzy::fold(prefix);
-            let mut people: Vec<&User> = self
-                .users
-                .values()
-                .filter(|u| {
-                    crate::fuzzy::fold(&u.username).starts_with(&prefix)
-                        || crate::fuzzy::fold(&self.user_name(&u.id)).contains(&prefix)
-                })
-                .collect();
-            people.sort_by_key(|u| crate::fuzzy::fold(&u.username));
+            // People already known, found by any of their names: username,
+            // first and last name, nickname. The best matches come first.
+            let mut people: Vec<(u8, &User)> =
+                self.users.values().filter_map(|u| super::person_rank(u, prefix).map(|rank| (rank, u))).collect();
+            people.sort_by_cached_key(|(rank, u)| (*rank, crate::fuzzy::fold(&u.username)));
             list = list.child(section(t!("search.from_section").into()));
-            for u in people.into_iter().take(7) {
+            for (_, u) in people.into_iter().take(7) {
                 let avatar = self.avatar(&u.id, 20., p.center_bg).into_any_element();
+                let name = u.real_name();
                 list = list.child(row(
                     format!("sg-u-{}", u.id),
                     avatar,
-                    self.user_name(&u.id),
+                    if name.is_empty() { self.user_name(&u.id) } else { name },
                     format!("@{}", u.username),
                     SearchPick::Insert(format!("from:{}", u.username)),
                     cx,

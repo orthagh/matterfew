@@ -135,6 +135,16 @@ impl User {
         (!empty && !status.expired(chrono::Utc::now())).then_some(status)
     }
 
+    /// What a person is called, whatever name the lists show: first and last
+    /// name, else the nickname. Empty when the server gives neither.
+    pub fn real_name(&self) -> String {
+        let full = format!("{} {}", self.first_name, self.last_name);
+        match full.trim() {
+            "" => self.nickname.clone(),
+            full => full.to_string(),
+        }
+    }
+
     /// Nom affiché selon le format choisi (voir [`set_name_format`]) ; par
     /// défaut « Prénom Nom », sinon le pseudo, sinon le nom d'utilisateur.
     pub fn display_name(&self) -> String {
