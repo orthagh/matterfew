@@ -6068,6 +6068,10 @@ impl ChatApp {
                 Some(partner) => self.avatar(&partner, 22., p.center_bg).into_any_element(),
                 None => self.channel_badge(channel, 22., p.center_bg),
             };
+            // A person listed by username also shows their name.
+            let title = self.channel_title(channel);
+            let partner = channel.direct_partner(self.me_id());
+            let name = partner.and_then(|id| self.users.get(&id)).and_then(|u| super::other_name(u, &title));
             let id = id.clone();
             Some(
                 h_flex()
@@ -6080,12 +6084,21 @@ impl ChatApp {
                     .hover(|s| s.bg(p.button_bg.opacity(0.08)))
                     .child(div().w(px(22.)).flex().justify_center().child(icon))
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .when(state.shows_unread(), |el| el.font_bold())
-                            .child(self.channel_title(channel)),
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w_full()
+                                    .truncate()
+                                    .when(state.shows_unread(), |el| el.font_bold())
+                                    .child(title),
+                            )
+                            .when_some(name, |el, name| {
+                                el.child(div().min_w_0().truncate().secondary_size().text_color(p.muted()).child(name))
+                            }),
                     )
                     .when(state.mentions > 0, |el| {
                         el.child(

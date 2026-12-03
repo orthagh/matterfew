@@ -22,6 +22,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - A direct message no longer shows the other person's profile in a panel on
   its right: the profile opens from their name in the header.
 - Channels with unread messages are set in bold in the sidebar.
+- "Go to a channel" finds a person by first name, last name or nickname as
+  well as by username, and shows their name beside a username.
 
 ### Fixed
 

@@ -3817,8 +3817,16 @@ impl ChatApp {
             .channels
             .values()
             .filter_map(|c| {
-                let rank = crate::fuzzy::rank(&self.channel_title(&c.channel), &query)
-                    .or_else(|| crate::fuzzy::rank(&c.channel.name, &query))?;
+                let partner = c.channel.direct_partner(self.me_id());
+                let rank = match partner.as_ref().and_then(|id| self.users.get(id)) {
+                    // A person is found by any of their names, whichever one
+                    // the list shows.
+                    Some(user) => person_rank(user, &query),
+                    None => crate::fuzzy::rank(&self.channel_title(&c.channel), &query)
+                        .into_iter()
+                        .chain(crate::fuzzy::rank(&c.channel.name, &query))
+                        .min(),
+                }?;
                 Some((rank, !c.shows_unread(), -c.channel.recency(), c.channel.id.clone()))
             })
             .collect();
@@ -4884,6 +4892,27 @@ impl ChatApp {
 }
 
 /// Format d'une image d'après ses premiers octets.
+/// Best rank of a person for a search (see [`crate::fuzzy::rank`]): by
+/// username, by first and last name in either order, or by nickname.
+fn person_rank(user: &User, query: &str) -> Option<u8> {
+    let full = format!("{} {}", user.first_name, user.last_name);
+    let reversed = format!("{} {}", user.last_name, user.first_name);
+    [user.username.as_str(), full.trim(), reversed.trim(), user.nickname.as_str()]
+        .into_iter()
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| crate::fuzzy::rank(name, query))
+        .min()
+}
+
+/// The first and last name of a person, when it is not what `shown` says
+/// already: the list may show usernames, and a search by name must be seen
+/// to have found the right person.
+pub(crate) fn other_name(user: &User, shown: &str) -> Option<String> {
+    let full = format!("{} {}", user.first_name, user.last_name);
+    let full = full.trim();
+    (!full.is_empty() && full != shown).then(|| full.to_string())
+}
+
 /// An image as PNG, whatever its format (the first frame of an animation).
 fn to_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
@@ -5086,6 +5115,25 @@ mod slug_tests {
         assert_eq!(channel_slug("Équipe Support N2"), "equipe-support-n2");
         assert_eq!(channel_slug("  Dév / Backend !  "), "dev-backend");
         assert!(channel_slug("🚀").starts_with(&format!("{}-", t!("create.slug_fallback"))));
+    }
+
+    #[test]
+    fn a_person_is_found_by_any_of_their_names() {
+        let user: crate::api::User = serde_json::from_value(serde_json::json!({
+            "id": "u1", "username": "flegastelois", "first_name": "François", "last_name": "Legastelois",
+            "nickname": "Fanch"
+        }))
+        .unwrap();
+        // Accents and case do not count, and the last name may come first.
+        assert_eq!(super::person_rank(&user, "francois"), Some(0));
+        assert_eq!(super::person_rank(&user, "legast"), Some(0));
+        assert_eq!(super::person_rank(&user, "legastelois fr"), Some(0));
+        assert_eq!(super::person_rank(&user, "fleg"), Some(0));
+        assert_eq!(super::person_rank(&user, "fanch"), Some(0));
+        assert_eq!(super::person_rank(&user, "martin"), None);
+        // The name is shown beside a username, not beside itself.
+        assert_eq!(super::other_name(&user, "flegastelois").as_deref(), Some("François Legastelois"));
+        assert_eq!(super::other_name(&user, "François Legastelois"), None);
     }
 
     #[test]
