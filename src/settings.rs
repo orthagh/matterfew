@@ -56,6 +56,11 @@ impl Default for UiSettings {
 }
 
 fn file() -> Option<PathBuf> {
+    // Tests neither read nor write the settings of whoever runs them: a
+    // members panel left closed in the real application made two of them fail.
+    if cfg!(test) {
+        return None;
+    }
     dirs::config_dir().map(|d| d.join("matterfew").join("ui.json"))
 }
 
