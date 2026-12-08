@@ -150,6 +150,18 @@ pub fn prepare_with(source: &str, custom_emojis: &[String]) -> String {
 /// Comme [`prepare_with`], pour un message du canal `channel_id` (les liens
 /// automatiques limités à certains canaux en dépendent).
 pub fn prepare_for(source: &str, custom_emojis: &[String], channel_id: Option<&str>) -> String {
+    prepare_sized(source, custom_emojis, channel_id, &|_| None)
+}
+
+/// Like [`prepare_for`], and a picture written in the message
+/// (`![alt](address)`) whose size `size_of` knows gets a box of that size:
+/// the lines below it do not jump when it arrives.
+pub fn prepare_sized(
+    source: &str,
+    custom_emojis: &[String],
+    channel_id: Option<&str>,
+    size_of: &dyn Fn(&str) -> Option<(f32, f32)>,
+) -> String {
     // Message fait seulement d'emojis : affichés en grand, comme Mattermost.
     let jumbo = {
         let mut shown = emoji::replace_shortcodes(source);
@@ -159,7 +171,7 @@ pub fn prepare_for(source: &str, custom_emojis: &[String], channel_id: Option<&s
         emoji::only_emojis(&shown)
     };
     let size = if jumbo { 34 } else { 20 };
-    let mut prepared = prepare_text(source, size, channel_id);
+    let mut prepared = prepare_text(source, size, channel_id, size_of);
     for name in custom_emojis {
         let code = format!(":{name}:");
         if prepared.contains(&code) {
@@ -171,7 +183,12 @@ pub fn prepare_for(source: &str, custom_emojis: &[String], channel_id: Option<&s
     prepared
 }
 
-fn prepare_text(source: &str, emoji_size: u32, channel_id: Option<&str>) -> String {
+fn prepare_text(
+    source: &str,
+    emoji_size: u32,
+    channel_id: Option<&str>,
+    size_of: &dyn Fn(&str) -> Option<(f32, f32)>,
+) -> String {
     let mut out = String::with_capacity(source.len() + 16);
     let mut cursor = 0;
     // HTML écrit dans un message : affiché comme du texte, jamais interprété
@@ -182,6 +199,18 @@ fn prepare_text(source: &str, emoji_size: u32, channel_id: Option<&str>) -> Stri
     // (CommonMark le changerait en espace). Utile aussi pour les réponses des
     // commandes « / », souvent écrites ligne par ligne.
     ranges.extend(soft_breaks(source).into_iter().map(|r| (r, Piece::Break)));
+    // A picture of known size becomes a tag of ours, which carries that size.
+    ranges.extend(pictures(source).into_iter().filter_map(|picture| {
+        let (width, height) = size_of(&picture.url)?;
+        let tag = format!(
+            r#"<img src="{}" alt="{}" width="{}" height="{}" />"#,
+            escape_attribute(&picture.url),
+            escape_attribute(&picture.alt),
+            width.round().max(1.),
+            height.round().max(1.),
+        );
+        Some((picture.range, Piece::Picture(tag)))
+    }));
     ranges.sort_by_key(|(r, _)| r.start);
     for (range, piece) in ranges {
         if range.start < cursor {
@@ -189,6 +218,11 @@ fn prepare_text(source: &str, emoji_size: u32, channel_id: Option<&str>) -> Stri
         }
         out.push_str(&source[cursor..range.start]);
         match piece {
+            Piece::Picture(tag) => {
+                out.push_str(&tag);
+                cursor = range.end;
+                continue;
+            }
             Piece::Html => {
                 out.push_str(&escape_html(&source[range.clone()]));
                 cursor = range.end;
@@ -208,11 +242,61 @@ fn prepare_text(source: &str, emoji_size: u32, channel_id: Option<&str>) -> Stri
     out
 }
 
-#[derive(Clone, Copy)]
 enum Piece {
     Text,
     Html,
     Break,
+    /// A picture, as the tag that replaces it.
+    Picture(String),
+}
+
+/// A picture written in a message: `![alt](address)`.
+struct Picture {
+    range: Range<usize>,
+    url: String,
+    alt: String,
+}
+
+/// The pictures of a message that have a web address. Code is left alone:
+/// the parser sees no picture in it.
+fn pictures(source: &str) -> Vec<Picture> {
+    let mut out = Vec::new();
+    let mut open: Option<Picture> = None;
+    // A picture inside the description of another one belongs to the outer one.
+    let mut nested = 0usize;
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Image { dest_url, .. }) => match open {
+                Some(_) => nested += 1,
+                None => open = Some(Picture { range, url: dest_url.to_string(), alt: String::new() }),
+            },
+            Event::End(TagEnd::Image) if nested > 0 => nested -= 1,
+            Event::End(TagEnd::Image) => {
+                let lower = open.as_ref().map(|p| p.url.to_ascii_lowercase()).unwrap_or_default();
+                if lower.starts_with("https://") || lower.starts_with("http://") {
+                    out.extend(open.take());
+                }
+                open = None;
+            }
+            Event::Text(text) | Event::Code(text) => {
+                if let Some(picture) = open.as_mut() {
+                    picture.alt.push_str(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Web addresses of the pictures a message shows with `![alt](address)`.
+pub fn image_urls(source: &str) -> Vec<String> {
+    pictures(source).into_iter().map(|picture| picture.url).collect()
+}
+
+/// Text made safe inside the quotes of an attribute.
+fn escape_attribute(text: &str) -> String {
+    text.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// Retours à la ligne simples dans un paragraphe (hors code).
@@ -592,6 +676,24 @@ mod tests {
     fn emails_and_existing_links_untouched() {
         assert_eq!(prepare("écrire à a@b.fr"), "écrire à a@b.fr");
         assert_eq!(prepare("[@x](https://x.org)"), "[@x](https://x.org)");
+    }
+
+    #[test]
+    fn a_picture_of_known_size_gets_a_box_of_that_size() {
+        let gif = "https://media.example/200.gif?cid=1&rid=200.gif";
+        let source = format!("regarde ![Eating \"GIF\"]({gif}) !");
+        assert_eq!(image_urls(&source), vec![gif.to_string()]);
+        let sized = prepare_sized(&source, &[], None, &|url| (url == gif).then_some((356., 200.)));
+        assert_eq!(
+            sized,
+            "regarde <img src=\"https://media.example/200.gif?cid=1&amp;rid=200.gif\" \
+             alt=\"Eating &quot;GIF&quot;\" width=\"356\" height=\"200\" /> !"
+        );
+        // Of unknown size, it stays as written; so does one shown as code.
+        assert_eq!(prepare(&source), source);
+        assert!(image_urls("`![x](https://media.example/a.gif)`").is_empty());
+        // Only web addresses are fetched.
+        assert!(image_urls("![x](file:///etc/passwd) ![y](data:image/png;base64,AAAA)").is_empty());
     }
 
     #[test]

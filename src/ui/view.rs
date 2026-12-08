@@ -1442,7 +1442,7 @@ impl ChatApp {
                 .body_size()
                 .child(
                     TextView::markdown(ElementId::Name(key("body")), view.md.clone())
-                        .image_source(emoji_resolver(self.custom_emojis.clone()))
+                        .image_source(image_resolver(self.custom_emojis.clone(), self.external_images.clone()))
                         .plugin(self.tag_plugin(entity))
                         .plugin(self.diff_plugin())
                         .on_link_click({
@@ -4064,7 +4064,8 @@ impl ChatApp {
                                         SharedString::from(format!("side-text-{}", post.id)),
                                         markdown::prepare_for(&post.message, &custom, Some(&post.channel_id)),
                                     )
-                                    .image_source(emoji_resolver(self.custom_emojis.clone())),
+                                    // No pictures in this short extract.
+                                    .image_source(image_resolver(self.custom_emojis.clone(), Arc::default())),
                                 ),
                             )
                             .on_click(move |_, window, cx| {
@@ -6698,10 +6699,12 @@ fn new_messages_separator(gutter: f32, p: &Palette) -> impl IntoElement {
         .child(div().flex_1().h(px(1.)).bg(p.new_separator))
 }
 
-/// Résout les images `mm-emoji:nom` du Markdown vers les emojis personnalisés
-/// chargés ; les autres adresses gardent le chargement normal.
-fn emoji_resolver(
+/// Resolves the images of the Markdown: `mm-twemoji:` and `mm-emoji:name` to
+/// emojis, any other address to the picture loaded for it. Nothing is fetched
+/// from here: an address not loaded (yet) is a transparent image.
+pub(super) fn image_resolver(
     emojis: Arc<HashMap<String, Arc<Image>>>,
+    pictures: Arc<HashMap<String, Arc<Image>>>,
 ) -> impl Fn(&SharedUri) -> ImageSource + Send + Sync + 'static {
     move |uri: &SharedUri| {
         if let Some(address) = uri.strip_prefix(emoji::TWEMOJI_SCHEME) {
@@ -6715,7 +6718,7 @@ fn emoji_resolver(
                 // Pas encore chargé : image transparente, remplacée au prochain rendu.
                 None => ImageSource::Image(transparent_pixel()),
             },
-            None => ImageSource::Resource(Resource::Uri(uri.clone())),
+            None => ImageSource::Image(pictures.get(uri.as_ref()).cloned().unwrap_or_else(transparent_pixel)),
         }
     }
 }

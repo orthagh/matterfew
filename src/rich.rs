@@ -104,6 +104,18 @@ fn readable<T: serde::de::DeserializeOwned>(list: &Value) -> Vec<T> {
     items.iter().filter_map(|item| T::deserialize(item).ok()).collect()
 }
 
+/// The box of a picture written in a message, from the size the server
+/// measured, reduced to fit the column. `None` when the server gave no size.
+pub fn picture_box(post: &Post, url: &str) -> Option<(f32, f32)> {
+    const MAX_W: f32 = 420.;
+    const MAX_H: f32 = 300.;
+    let size = post.metadata.images.get(url)?;
+    let side = |key: &str| size.get(key).and_then(Value::as_f64).filter(|n| *n >= 1.).map(|n| n as f32);
+    let (width, height) = (side("width")?, side("height")?);
+    let scale = (MAX_W / width).min(MAX_H / height).min(1.);
+    Some((width * scale, height * scale))
+}
+
 /// Integration attachments of a message (none if it has none).
 pub fn attachments(post: &Post) -> Vec<Attachment> {
     post.props.get("attachments").map(readable).unwrap_or_default()
@@ -425,6 +437,22 @@ mod tests {
         // The integration asked for the user's own picture, or it is no webhook.
         assert_eq!(icon(json!({"from_webhook": "true", "use_user_icon": "true"})), None);
         assert_eq!(icon(json!({"from_bot": "true"})), None);
+    }
+
+    #[test]
+    fn a_picture_takes_the_size_the_server_measured_reduced_to_fit() {
+        let post = post_with(
+            json!({}),
+            json!({ "images": {
+                "https://x/small.gif": { "width": 356, "height": 200, "format": "gif" },
+                "https://x/large.png": { "width": 1680, "height": 1050 },
+                "https://x/broken.png": { "width": 0, "height": 0 }
+            } }),
+        );
+        assert_eq!(picture_box(&post, "https://x/small.gif"), Some((356., 200.)));
+        assert_eq!(picture_box(&post, "https://x/large.png"), Some((420., 262.5)));
+        assert_eq!(picture_box(&post, "https://x/broken.png"), None);
+        assert_eq!(picture_box(&post, "https://x/unknown.png"), None);
     }
 
     #[test]

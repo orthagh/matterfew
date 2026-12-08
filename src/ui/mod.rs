@@ -36,7 +36,10 @@ struct PostView {
 impl PostView {
     fn new(post: Post) -> Self {
         let custom: Vec<String> = post.metadata.emojis.iter().map(|e| e.name.clone()).collect();
-        let md = markdown::prepare_for(&post.message, &custom, Some(&post.channel_id)).into();
+        let md = markdown::prepare_sized(&post.message, &custom, Some(&post.channel_id), &|url| {
+            crate::rich::picture_box(&post, url)
+        })
+        .into();
         Self { post, md }
     }
 }
@@ -325,7 +328,7 @@ pub struct ChatApp {
     previews: HashMap<String, Arc<Image>>,
     requested_previews: HashSet<String>,
     /// Images externes (aperçus de liens, intégrations), par URL.
-    external_images: HashMap<String, Arc<Image>>,
+    external_images: Arc<HashMap<String, Arc<Image>>>,
     /// Images des emojis personnalisés, par nom (partagées avec le rendu
     /// Markdown, d'où l'`Arc`).
     custom_emojis: Arc<HashMap<String, Arc<Image>>>,
@@ -818,7 +821,7 @@ impl ChatApp {
             team_unreads: HashMap::new(),
             previews: HashMap::new(),
             requested_previews: HashSet::new(),
-            external_images: HashMap::new(),
+            external_images: Arc::default(),
             custom_emojis: Arc::default(),
             requested_emojis: HashSet::new(),
             autocomplete: None,
@@ -1382,7 +1385,7 @@ impl ChatApp {
         self.previews.clear();
         self.requested_previews.clear();
         self.failed_previews.clear();
-        self.external_images.clear();
+        self.external_images = Arc::default();
         self.custom_emojis = Arc::default();
         self.requested_emojis.clear();
         self.recent_emojis.clear();
@@ -1980,7 +1983,8 @@ impl ChatApp {
         }
     }
 
-    /// Demande les images externes (aperçus de liens, intégrations) des messages.
+    /// Asks for the external images of messages: link previews, integrations,
+    /// pictures written in the text.
     fn request_external_images<'a>(&mut self, posts: impl IntoIterator<Item = &'a Post>) {
         let mut urls = Vec::new();
         for post in posts {
@@ -1990,6 +1994,8 @@ impl ChatApp {
             for a in crate::rich::attachments(post) {
                 urls.extend([a.image_url, a.thumb_url].into_iter().filter(|u| !u.is_empty()));
             }
+            // Pictures written in the message itself: `![alt](address)`.
+            urls.extend(markdown::image_urls(&post.message));
             for e in crate::rich::embeds(post) {
                 match e {
                     crate::rich::Embed::Link { image: Some(url), .. } | crate::rich::Embed::Image { url, .. } => {
@@ -4291,7 +4297,8 @@ impl ChatApp {
             }
             Event::ExternalImage { url, bytes } => {
                 if let Some(format) = image_format(&bytes) {
-                    self.external_images.insert(url, Arc::new(Image::from_bytes(format, bytes.to_vec())));
+                    Arc::make_mut(&mut self.external_images)
+                        .insert(url, Arc::new(Image::from_bytes(format, bytes.to_vec())));
                     self.scroller.update(cx, |s, cx| s.remeasure(cx));
                     self.thread_scroller.update(cx, |s, cx| s.remeasure(cx));
                 }

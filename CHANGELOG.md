@@ -10,6 +10,11 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Fixed
+
+- A picture written in a message (`![alt](address)`), such as a GIF from a
+  GIF picker, was not shown.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

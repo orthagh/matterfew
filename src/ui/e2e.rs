@@ -1400,6 +1400,95 @@ fn a_right_click_on_a_message_opens_its_menu() {
 }
 
 #[test]
+fn a_picture_written_in_a_message_is_fetched_and_given_its_box() {
+    use crate::backend::Event;
+
+    let mut w = demo_app();
+    let gif = "https://demo.invalid/eating.gif?cid=1&rid=200.gif";
+    let channel = w.1.read(|a, _| a.channel_id.clone().expect("a channel is shown"));
+    let post: crate::api::Post = serde_json::from_value(serde_json::json!({
+        "id": "p-gif", "create_at": 4_000_000_000_000_i64, "update_at": 4_000_000_000_000_i64, "user_id": "u2",
+        "channel_id": channel, "message": format!("![Eating GIF]({gif})"),
+        "metadata": { "images": { gif: { "width": 356, "height": 200, "format": "gif" } } }
+    }))
+    .unwrap();
+    w.1.update(|a, window, cx| {
+        let posted = Event::Posted {
+            post,
+            mentions_me: false,
+            followed: false,
+            channel_type: "O".into(),
+            team_id: String::new(),
+        };
+        a.on_event(posted, window, cx)
+    });
+    // The text is ready with the box of the picture before the picture is there.
+    w.1.read(|a, _| {
+        let view = a.posts.iter().find(|v| v.post.id == "p-gif").expect("the message is shown");
+        assert!(view.md.contains(r#"width="356" height="200""#), "{}", view.md);
+    });
+    wait_for(&w, "the picture of the message", |a| a.external_images.contains_key(gif));
+}
+
+/// The Markdown view asks for a picture by the very address it was loaded
+/// under (entities of our tag decoded), with a size or without: it is found.
+#[test]
+fn the_markdown_view_finds_the_picture_of_a_message() {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::component::text::TextView;
+    use gpui_kit::{
+        Context, Image, ImageFormat, ImageSource, IntoElement, ParentElement as _, Render, SharedString, SharedUri,
+        Styled as _, Window, div,
+    };
+
+    struct Probe {
+        md: SharedString,
+        pictures: Arc<HashMap<String, Arc<Image>>>,
+        found: Arc<Mutex<Vec<String>>>,
+    }
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let resolve = super::view::image_resolver(Arc::default(), self.pictures.clone());
+            let (pictures, found) = (self.pictures.clone(), self.found.clone());
+            div().size_full().child(TextView::markdown("probe", self.md.clone()).image_source(
+                move |uri: &SharedUri| {
+                    let source = resolve(uri);
+                    if let ImageSource::Image(image) = &source
+                        && pictures.values().any(|picture| Arc::ptr_eq(picture, image))
+                    {
+                        found.lock().unwrap().push(uri.to_string());
+                    }
+                    source
+                },
+            ))
+        }
+    }
+
+    let (sized, plain) = ("https://demo.invalid/a.gif?cid=1&rid=200.gif", "https://demo.invalid/b.gif?x=1&y=2");
+    let source = format!("![with a size]({sized})\n\n![without]({plain})");
+    let md = crate::markdown::prepare_sized(&source, &[], None, &|url| (url == sized).then_some((356., 200.)));
+    assert!(md.contains("<img src=") && md.contains("![without]("), "{md}");
+    let picture = || {
+        let mut png = Vec::new();
+        image::RgbaImage::new(4, 4).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        Arc::new(Image::from_bytes(ImageFormat::Png, png))
+    };
+    let pictures = Arc::new(HashMap::from([(sized.to_string(), picture()), (plain.to_string(), picture())]));
+    let found = Arc::new(Mutex::new(Vec::new()));
+
+    let mut app = TestApp::new();
+    app.update(gpui_kit::init);
+    let probe = Probe { md: md.into(), pictures, found: found.clone() };
+    let _window = app.open_window(|_, _| probe);
+    app.run_until_parked();
+    let found = found.lock().unwrap();
+    assert!(found.iter().any(|url| url == sized), "the sized picture was not found: {found:?}");
+    assert!(found.iter().any(|url| url == plain), "the plain picture was not found: {found:?}");
+}
+
+#[test]
 fn e2e_gif_joint_anime() {
     // Le GIF joint est affiché depuis le fichier lui-même, toutes ses images,
     // et non depuis l'aperçu fixe du serveur.

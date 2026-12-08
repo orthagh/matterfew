@@ -939,7 +939,8 @@ fn handle(cmd: Command, demo: &mut Demo, send: &impl Fn(Event)) {
         }
         Command::SyncChannel { channel_id, .. } => send(Event::ChannelSince { channel_id, posts: Vec::new() }),
         Command::LoadExternalImage { url } => {
-            if url.starts_with("demo://") {
+            // `demo.invalid`: a web address that the demo answers itself.
+            if url.starts_with("demo://") || url.starts_with("https://demo.invalid/") {
                 send(Event::ExternalImage { url, bytes: Arc::new(bmp(200, 200, 0x7b2ff7, 0x1c58d9)) });
             }
         }
