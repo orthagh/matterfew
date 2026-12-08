@@ -4,10 +4,11 @@
 //! utilisateur courant, équipes, canaux, messages, fils, envoi.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs as _};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, LOCATION};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -625,8 +626,12 @@ impl std::error::Error for Unauthorized {}
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
-    /// Client sans jeton, pour les ressources hors du serveur (images des
-    /// aperçus de liens) : le jeton ne doit jamais partir ailleurs.
+    /// Same headers as `http`, but a redirect is handed back instead of
+    /// being followed: `image_at` decides at each hop who gets the token.
+    direct: reqwest::Client,
+    /// No token, for what lives outside the server (pictures of link
+    /// previews and of messages): the token must never leave the server. It
+    /// follows no redirect either, and never reaches this machine by name.
     plain: reqwest::Client,
     base: String,
     token: String,
@@ -642,19 +647,29 @@ impl Client {
         headers.insert("X-Requested-With", HeaderValue::from_static("XMLHttpRequest"));
 
         let http = reqwest::Client::builder()
+            .default_headers(headers.clone())
+            .user_agent(concat!("matterfew/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+
+        let direct = reqwest::Client::builder()
             .default_headers(headers)
             .user_agent(concat!("matterfew/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
 
         let plain = reqwest::Client::builder()
             .user_agent(concat!("matterfew/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(NoLocalAddress))
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
 
-        Ok(Self { http, plain, base: server_url.trim_end_matches('/').to_string(), token: token.to_string() })
+        Ok(Self { http, direct, plain, base: server_url.trim_end_matches('/').to_string(), token: token.to_string() })
     }
 
     pub fn token(&self) -> &str {
@@ -900,21 +915,41 @@ impl Client {
         uploaded.file_infos.into_iter().next().with_context(|| t!("errors.no_file_returned").to_string())
     }
 
-    /// Image désignée par une URL complète. Sur le serveur Mattermost (proxy
-    /// d'images) : avec le jeton ; ailleurs : sans. Taille limitée à 15 Mo.
+    /// A picture at a full address, 15 MB at most. Whoever wrote the message
+    /// chose that address, so every hop is decided here: the token goes to
+    /// the Mattermost server alone (its image proxy, its files), and anything
+    /// else is asked without it and must not be this machine or its link.
     pub async fn image_at(&self, url: &str) -> Result<Vec<u8>> {
         const MAX: usize = 15 * 1024 * 1024;
-        let same_server = url.starts_with(&format!("{}/", self.base));
-        let http = if same_server { &self.http } else { &self.plain };
-        let resp = http.get(url).send().await.map_err(|e| network_error(&self.base, e))?;
+        const REDIRECTS: usize = 10;
+        let server = match reqwest::Url::parse(&self.base) {
+            Ok(base) => format!("{}/", base.as_str().trim_end_matches('/')),
+            Err(_) => format!("{}/", self.base),
+        };
+        let mut at = reqwest::Url::parse(url).with_context(|| format!("unreadable address: {url}"))?;
+        let mut redirects = 0;
+        let resp = loop {
+            anyhow::ensure!(matches!(at.scheme(), "http" | "https"), "not a web address: {at}");
+            let on_server = at.as_str().starts_with(&server);
+            anyhow::ensure!(on_server || !names_local_address(&at), "local address refused: {at}");
+            let http = if on_server { &self.direct } else { &self.plain };
+            let resp = http.get(at.clone()).send().await.map_err(|e| network_error(&self.base, e))?;
+            let to = resp.headers().get(LOCATION).and_then(|to| to.to_str().ok());
+            let Some(to) = to.filter(|_| resp.status().is_redirection()) else {
+                break resp;
+            };
+            redirects += 1;
+            anyhow::ensure!(redirects <= REDIRECTS, "too many redirects from {url}");
+            at = at.join(to).with_context(|| format!("unreadable redirect: {to}"))?;
+        };
         if !resp.status().is_success() {
             anyhow::bail!("{}", t!("errors.http", what = url, status = resp.status()));
         }
         if resp.content_length().is_some_and(|n| n as usize > MAX) {
             anyhow::bail!("{}", t!("errors.image_too_large", url = url));
         }
-        // Lecture par morceaux : on s'arrête dès que la limite est dépassée,
-        // même si le serveur n'a pas annoncé de taille.
+        // Read in chunks, to stop as soon as the limit is passed even when
+        // the server announced no size.
         let mut resp = resp;
         let mut bytes = Vec::new();
         while let Some(chunk) = resp.chunk().await? {
@@ -1572,6 +1607,66 @@ pub async fn logout(server: &str, token: &str) {
     }
 }
 
+/// Loopback, link-local or "this network": an address that reaches this
+/// machine or its direct neighbours, never a place to host a picture.
+fn is_local_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_link_local() || ip.octets()[0] == 0,
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(inner) => is_local_address(IpAddr::V4(inner)),
+            None => ip.is_loopback() || ip.is_unspecified() || ip.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+
+/// `localhost` and what sits under it, whatever it resolves to.
+fn is_local_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost")
+}
+
+/// Whether an address names this machine outright: by number or as
+/// `localhost`. A name that merely resolves here is caught by
+/// [`NoLocalAddress`].
+fn names_local_address(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else { return true };
+    match host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        Ok(ip) => is_local_address(ip),
+        Err(_) => is_local_name(host),
+    }
+}
+
+/// What a name resolved to, minus the local addresses. `localhost` itself is
+/// left alone: as the address of a picture it is refused before any request,
+/// so whoever asks for it here is a proxy set up on this machine.
+fn without_local(host: &str, found: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    if is_local_name(host) {
+        return found;
+    }
+    found.into_iter().filter(|address| !is_local_address(address.ip())).collect()
+}
+
+/// The system resolver, minus the local addresses: a public name pointed at
+/// 127.0.0.1 is the usual way around a check made on the name alone.
+struct NoLocalAddress;
+
+impl reqwest::dns::Resolve for NoLocalAddress {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        type Failure = Box<dyn std::error::Error + Send + Sync>;
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let asked = host.clone();
+            let found = tokio::task::spawn_blocking(move || (asked.as_str(), 0).to_socket_addrs().map(Vec::from_iter))
+                .await??;
+            let kept = without_local(&host, found);
+            if kept.is_empty() {
+                return Err(Failure::from(format!("{host} resolves to a local address")));
+            }
+            Ok::<reqwest::dns::Addrs, Failure>(Box::new(kept.into_iter()))
+        })
+    }
+}
+
 /// Erreur réseau lisible : « Serveur injoignable (…) » plutôt que la chaîne
 /// complète des erreurs internes de reqwest.
 fn network_error(base: &str, err: reqwest::Error) -> anyhow::Error {
@@ -1585,4 +1680,138 @@ fn network_error(base: &str, err: reqwest::Error) -> anyhow::Error {
         cause = next;
     }
     anyhow::anyhow!("{}", t!("errors.unreachable", server = base, cause = cause))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// A small web server on this machine. `reply` gets the head of each
+    /// request and the port; the heads received are kept for the test.
+    fn serve(reply: impl Fn(&str, u16) -> String + Send + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let heads = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                heads.lock().unwrap().push(head.clone());
+                let _ = stream.write_all(reply(&head, port).as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    fn found(body: &str) -> String {
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    }
+
+    fn moved(to: &str) -> String {
+        format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    }
+
+    #[test]
+    fn local_addresses_are_told_from_the_others() {
+        for local in
+            ["127.0.0.1", "127.8.9.10", "0.0.0.0", "169.254.169.254", "::1", "::", "fe80::1", "::ffff:127.0.0.1"]
+        {
+            assert!(is_local_address(local.parse().unwrap()), "{local}");
+        }
+        for other in ["10.0.0.1", "192.168.1.10", "93.184.216.34", "2001:db8::1", "::ffff:10.0.0.1"] {
+            assert!(!is_local_address(other.parse().unwrap()), "{other}");
+        }
+
+        let names = |url: &str| names_local_address(&reqwest::Url::parse(url).unwrap());
+        for local in [
+            "http://127.0.0.1:8080/a.png",
+            "http://localhost/a.png",
+            "http://LocalHost./a.png",
+            "http://printer.localhost/a.png",
+            "http://[::1]:8080/a.png",
+            "http://[::ffff:127.0.0.1]/a.png",
+            "http://2130706433/a.png",
+            "http://0x7f.1/a.png",
+        ] {
+            assert!(names(local), "{local}");
+        }
+        for other in [
+            "https://media3.giphy.com/media/a/200.gif",
+            "http://192.168.1.10/a.png",
+            "https://localhost.example.com/a.png",
+        ] {
+            assert!(!names(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_resolves_to_this_machine_loses_that_address() {
+        let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let public: SocketAddr = "93.184.216.34:0".parse().unwrap();
+        assert_eq!(without_local("pictures.example.com", vec![local, public]), vec![public]);
+        assert!(without_local("pictures.example.com", vec![local]).is_empty());
+        // A proxy set up on this machine is still found.
+        assert_eq!(without_local("localhost", vec![local]), vec![local]);
+    }
+
+    #[tokio::test]
+    async fn a_picture_on_this_machine_is_not_asked_for() {
+        let (port, seen) = serve(|_, _| found("secret"));
+        let client = Client::new("https://chat.example.invalid", "token").unwrap();
+        for host in ["127.0.0.1", "localhost", "127.1", "2130706433"] {
+            let fetched = client.image_at(&format!("http://{host}:{port}/a.png")).await;
+            assert!(fetched.is_err(), "{host}");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached the local service");
+    }
+
+    #[tokio::test]
+    async fn the_server_cannot_send_a_picture_to_this_machine() {
+        // What the server's image proxy does when it is turned off: it
+        // answers with a redirect to the address it was given.
+        let (port, seen) = serve(|head, port| {
+            if head.starts_with("GET /api/v4/image") {
+                moved(&format!("http://localhost:{port}/admin"))
+            } else {
+                found("secret")
+            }
+        });
+        let client = Client::new(&format!("http://127.0.0.1:{port}"), "token").unwrap();
+        let fetched = client.image_at(&format!("http://127.0.0.1:{port}/api/v4/image?url=anything")).await;
+        assert!(fetched.is_err());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "only the server itself was asked: {seen:?}");
+    }
+
+    #[tokio::test]
+    async fn a_picture_on_the_server_follows_its_redirects_with_the_token() {
+        let (port, seen) = serve(|head, _| if head.starts_with("GET /old") { moved("/new") } else { found("picture") });
+        let client = Client::new(&format!("http://127.0.0.1:{port}"), "token").unwrap();
+        let bytes = client.image_at(&format!("http://127.0.0.1:{port}/old")).await.unwrap();
+        assert_eq!(bytes, b"picture");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[1].starts_with("GET /new"));
+        assert!(seen.iter().all(|head| head.to_lowercase().contains("authorization: bearer token")));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn a_public_picture_is_fetched_across_a_redirect() {
+        let client = Client::new("https://chat.example.invalid", "token").unwrap();
+        let bytes = client.image_at("http://github.com/favicon.ico").await.unwrap();
+        assert!(!bytes.is_empty());
+    }
 }

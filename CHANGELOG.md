@@ -17,6 +17,12 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - `serde_json` is updated to 1.0.157, past three security advisories
   (RUSTSEC-2026-0649, 0650 and 0659).
 
+### Security
+
+- A picture address in a message, a link preview or a webhook attachment can
+  no longer make the app call a service on your own machine, whether by
+  number, by a name that resolves to it or through a redirect.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added
