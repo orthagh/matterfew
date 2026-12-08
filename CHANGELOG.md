@@ -14,6 +14,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 - A picture written in a message (`![alt](address)`), such as a GIF from a
   GIF picker, was not shown.
+- `serde_json` is updated to 1.0.157, past three security advisories
+  (RUSTSEC-2026-0649, 0650 and 0659).
 
 ## [0.7.0] - 2026-12-06
 
