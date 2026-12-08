@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::Arc;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -52,16 +52,34 @@ struct Rule {
     scope: Vec<String>,
 }
 
-static RULES: RwLock<Vec<Rule>> = RwLock::new(Vec::new());
+/// The rules in force, and the team and channel (short names, those of
+/// links) of each known channel.
+#[derive(Default)]
+struct State {
+    rules: Arc<Vec<Rule>>,
+    places: HashMap<String, (String, String)>,
+}
 
-/// Équipe et canal (noms courts, ceux des liens) de chaque canal connu.
-static PLACES: RwLock<Option<HashMap<String, (String, String)>>> = RwLock::new(None);
-
-/// Retient l'équipe et le nom d'un canal, pour les règles limitées à des canaux.
-pub fn set_place(channel_id: &str, team: &str, channel: &str) {
-    if let Ok(mut places) = PLACES.write() {
-        places.get_or_insert_with(HashMap::new).insert(channel_id.to_string(), (team.to_string(), channel.to_string()));
+/// Runs `f` on the state. The whole app shares one; tests run side by side
+/// and each sets its own rules, so there every thread has its own.
+fn state<T>(f: impl FnOnce(&mut State) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        static STATE: std::sync::Mutex<Option<State>> = std::sync::Mutex::new(None);
+        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(state.get_or_insert_with(State::default))
     }
+    #[cfg(test)]
+    {
+        thread_local!(static STATE: std::cell::RefCell<State> = Default::default());
+        STATE.with(|state| f(&mut state.borrow_mut()))
+    }
+}
+
+/// Remembers the team and the name of a channel, for rules limited to some
+/// channels.
+pub fn set_place(channel_id: &str, team: &str, channel: &str) {
+    state(|state| state.places.insert(channel_id.to_string(), (team.to_string(), channel.to_string())));
 }
 
 /// La règle s'applique-t-elle dans ce canal ?
@@ -70,16 +88,21 @@ fn in_scope(scope: &[String], channel_id: Option<&str>) -> bool {
         return true;
     }
     let Some(id) = channel_id else { return false };
-    let Ok(places) = PLACES.read() else { return false };
-    let Some((team, channel)) = places.as_ref().and_then(|p| p.get(id)) else { return false };
-    scope.iter().any(|s| match s.split_once('/') {
-        Some((t, c)) => t.eq_ignore_ascii_case(team) && c.eq_ignore_ascii_case(channel),
-        None => s.eq_ignore_ascii_case(team),
+    state(|state| {
+        let Some((team, channel)) = state.places.get(id) else { return false };
+        scope.iter().any(|s| match s.split_once('/') {
+            Some((t, c)) => t.eq_ignore_ascii_case(team) && c.eq_ignore_ascii_case(channel),
+            None => s.eq_ignore_ascii_case(team),
+        })
     })
 }
 
 /// Fichier des règles locales : `%APPDATA%\matterfew\autolinks.json`.
 pub fn local_file() -> Option<PathBuf> {
+    // Tests never read the rules of whoever runs them.
+    if cfg!(test) {
+        return None;
+    }
     dirs::config_dir().map(|d| d.join("matterfew").join("autolinks.json"))
 }
 
@@ -107,9 +130,7 @@ pub fn set_rules(defs: &[RuleDef]) -> usize {
         })
         .collect();
     let n = rules.len();
-    if let Ok(mut current) = RULES.write() {
-        *current = rules;
-    }
+    state(|state| state.rules = Arc::new(rules));
     n
 }
 
@@ -120,7 +141,7 @@ fn is_word(c: char) -> bool {
 /// Découpe un texte d'un message du canal `channel_id` :
 /// (texte, false) ou (Markdown du lien, true).
 pub fn apply(text: &str, channel_id: Option<&str>) -> Vec<(String, bool)> {
-    let Ok(rules) = RULES.read() else { return vec![(text.to_string(), false)] };
+    let rules = state(|state| state.rules.clone());
     if rules.is_empty() {
         return vec![(text.to_string(), false)];
     }
@@ -171,12 +192,8 @@ pub fn from_server_config(config: &serde_json::Value) -> Vec<RuleDef> {
 mod tests {
     use super::*;
 
-    /// Les règles sont globales : un test à la fois les modifie.
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn regles_par_canal() {
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let defs: Vec<RuleDef> = serde_json::from_str(r##"[
             {"Name": "github_agent", "Pattern": "(#)(?P<github_id>\\d+)",
              "Template": "[#${github_id}](https://github.com/glpi-project/glpi-agent/issues/${github_id})",
@@ -217,7 +234,6 @@ mod tests {
 
     #[test]
     fn liens_du_plugin() {
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let defs: Vec<RuleDef> = serde_json::from_str(
             r#"[{"Name":"Tickets","Pattern":"(?P<id>TK-\\d+)","Template":"[${id}](https://support.ex/${id})"}]"#,
         )
