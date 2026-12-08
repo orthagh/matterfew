@@ -184,7 +184,7 @@ fn main() {
         gpui_kit::init(cx);
         fonts::install(cx);
         // Identité de l'application pour Windows (notifications, barre des tâches).
-        desktop::init();
+        desktop::init(args.iter().any(|a| a == "--demo"));
         // Thème clair ou sombre selon le réglage du système.
         gpui_kit::component::Theme::sync_system_appearance(None, cx);
 

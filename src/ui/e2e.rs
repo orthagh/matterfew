@@ -1501,3 +1501,39 @@ fn e2e_gif_joint_anime() {
     let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(image.bytes())).unwrap();
     assert!(decoder.into_frames().count() > 1, "plusieurs images");
 }
+
+#[test]
+fn e2e_visionneuse_parcourt_les_images_du_message() {
+    // Les images d'un même message se suivent dans la visionneuse : flèches
+    // du clavier, arrêt aux deux bouts, la suivante demandée d'avance.
+    let mut w = demo_app();
+    w.1.update(|a, _, cx| a.select_channel("design".into(), cx));
+    wait_for(&w, "messages de « design »", |a| {
+        a.posts.iter().any(|v| v.post.metadata.files.iter().any(|f| f.id == "f-d1"))
+    });
+    w.1.update(|a, window, cx| {
+        let file = a.posts.iter().flat_map(|v| v.post.metadata.files.iter()).find(|f| f.id == "f-d1").cloned();
+        a.open_image(file.expect("f-d1"), window, cx);
+    });
+    let shown = |w: &(TestApp, TestAppWindow<ChatApp>)| w.1.read(|a, _| a.viewer.as_ref().unwrap().file.id.clone());
+    w.1.read(|a, _| {
+        let v = a.viewer.as_ref().unwrap();
+        assert_eq!(v.gallery.len(), 7, "les sept images du message");
+        assert!(v.requested.contains("f-d2"), "la suivante demandée d'avance");
+    });
+    w.1.draw();
+    w.1.simulate_keystroke("left");
+    assert_eq!(shown(&w), "f-d1", "rien avant la première");
+    w.1.simulate_keystroke("right");
+    assert_eq!(shown(&w), "f-d2");
+    wait_for(&w, "image complète de f-d2", |a| a.viewer.as_ref().unwrap().loaded.contains_key("f-d2"));
+    w.1.simulate_keystroke("left");
+    assert_eq!(shown(&w), "f-d1");
+    for _ in 0..10 {
+        w.1.simulate_keystroke("right");
+    }
+    assert_eq!(shown(&w), "f-d7", "rien après la dernière");
+    w.1.draw();
+    w.1.simulate_keystroke("escape");
+    w.1.read(|a, _| assert!(a.viewer.is_none()));
+}

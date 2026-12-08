@@ -395,6 +395,9 @@ viewer:
   pdf_more: "Encore %{count} pages : téléchargez le fichier pour les lire."
   unsupported_format: "Format d'image non pris en charge."
   close: "Fermer (Échap)"
+  previous: "Image précédente (←)"
+  next: "Image suivante (→)"
+  position: "%{size}, image %{index} sur %{count}"
 notifications:
   title_in_channel: "%{sender} dans %{channel}"
 typing:

@@ -2814,6 +2814,8 @@ impl ChatApp {
         let p = *p;
         let mut images = h_flex().gap_2().flex_wrap();
         let mut others = v_flex().gap_1p5();
+        // The viewer browses the pictures of the message.
+        let gallery = self.gallery_of(files);
         for (ix, file) in files.iter().enumerate() {
             let id = SharedString::from(format!("{key}-{ix}"));
             if file.is_image() && !self.failed_previews.contains(&file.id) {
@@ -2835,7 +2837,7 @@ impl ChatApp {
                         .child(t!("files.loading_preview"))
                         .into_any_element(),
                 };
-                let (entity, file) = (entity.clone(), file.clone());
+                let (entity, file, gallery) = (entity.clone(), file.clone(), gallery.clone());
                 let menu = image_menu(&entity, &file);
                 images = images.child(
                     div()
@@ -2850,8 +2852,8 @@ impl ChatApp {
                         .cursor_pointer()
                         .child(preview)
                         .on_click(move |_, window, cx| {
-                            let file = file.clone();
-                            entity.update(cx, |this, cx| this.open_image(file, window, cx));
+                            let (file, gallery) = (file.clone(), gallery.clone());
+                            entity.update(cx, |this, cx| this.open_gallery(file, gallery, window, cx));
                         })
                         .context_menu(menu),
                 );
@@ -6326,10 +6328,45 @@ impl ChatApp {
         )
     }
 
+    /// The pictures of the message under the viewer: the one shown stands
+    /// out, a click shows another.
+    fn render_viewer_strip(&self, viewer: &super::Viewer, cx: &mut Context<Self>) -> impl IntoElement {
+        let light = white();
+        h_flex().id("viewer-strip").flex_none().justify_center().gap_2().px_6().pb_5().overflow_x_scroll().children(
+            viewer.gallery.iter().map(|f| {
+                let current = f.id == viewer.file.id;
+                let thumb: AnyElement = match self.previews.get(&f.id) {
+                    // No id: a GIF stays still here, only the one shown plays.
+                    Some(image) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                    None => div().size_full().bg(light.opacity(0.08)).into_any_element(),
+                };
+                let file = f.clone();
+                div()
+                    .id(SharedString::from(format!("viewer-thumb-{}", f.id)))
+                    .flex_none()
+                    .size(px(56.))
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .border_2()
+                    .border_color(if current { light } else { transparent_black() })
+                    .opacity(if current { 1. } else { 0.55 })
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(1.))
+                    .child(thumb)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.viewer_show(file.clone(), cx);
+                    }))
+            }),
+        )
+    }
+
     /// Visionneuse d'images plein écran (Échap ou clic à côté pour fermer).
     fn render_viewer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let viewer = self.viewer.as_ref()?;
         let file = viewer.file.clone();
+        // Place in the gallery and its size, when the message has several pictures.
+        let position = viewer.gallery.iter().position(|f| f.id == file.id).map(|ix| (ix, viewer.gallery.len()));
         let light = white();
         let action = |id: &'static str, icon: IconName, tip: SharedString| {
             div()
@@ -6420,10 +6457,11 @@ impl ChatApp {
                 // the rounded corners and shadows below come out white.
                 .bg(self.palette.center_bg.blend(black().opacity(0.9)))
                 .text_color(light)
-                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                    if ev.keystroke.key == "escape" {
-                        this.close_viewer(cx);
-                    }
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
+                    "escape" => this.close_viewer(cx),
+                    "left" => this.viewer_step(-1, cx),
+                    "right" => this.viewer_step(1, cx),
+                    _ => {}
                 }))
                 .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))
                 .child(
@@ -6441,10 +6479,16 @@ impl ChatApp {
                                         .min_w_0()
                                         .child(div().truncate().font_semibold().child(file.name.clone()))
                                         .child(
-                                            div()
-                                                .caption_size()
-                                                .text_color(light.opacity(0.6))
-                                                .child(file.human_size()),
+                                            div().caption_size().text_color(light.opacity(0.6)).child(match position {
+                                                Some((ix, count)) => t!(
+                                                    "viewer.position",
+                                                    size = file.human_size(),
+                                                    index = ix + 1,
+                                                    count = count
+                                                )
+                                                .to_string(),
+                                                None => file.human_size(),
+                                            }),
                                         ),
                                 )
                                 .when(viewer.pdf.is_none() && viewer.file.is_image(), |el| {
@@ -6475,7 +6519,84 @@ impl ChatApp {
                                     }),
                                 )),
                         )
-                        .child(div().flex_1().min_h_0().p_6().flex().items_center().justify_center().child(content)),
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .p_6()
+                                .when(position.is_some(), |el| el.px(px(76.)))
+                                .child(content)
+                                .children(
+                                    position
+                                        .map(|(ix, count)| {
+                                            let arrow =
+                                                |id: &'static str, icon: IconName, tip: SharedString, delta: isize| {
+                                                    div()
+                                                        .absolute()
+                                                        .top_0()
+                                                        .bottom_0()
+                                                        .w(px(76.))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(
+                                                            div()
+                                                                .id(id)
+                                                                .size(px(44.))
+                                                                .rounded_full()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .cursor_pointer()
+                                                                .bg(light.opacity(0.08))
+                                                                .text_color(light.opacity(0.85))
+                                                                .hover(|s| s.bg(light.opacity(0.18)).text_color(light))
+                                                                .child(Icon::new(icon).size(px(22.)))
+                                                                .tooltip(move |window, cx| {
+                                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                                        tip.clone(),
+                                                                    )
+                                                                    .build(window, cx)
+                                                                })
+                                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.viewer_step(delta, cx);
+                                                                })),
+                                                        )
+                                                };
+                                            // Placed against the edges of this area: no
+                                            // previous on the first, no next on the last.
+                                            [
+                                                (ix > 0).then(|| {
+                                                    arrow(
+                                                        "viewer-previous",
+                                                        IconName::ChevronLeft,
+                                                        t!("viewer.previous").into(),
+                                                        -1,
+                                                    )
+                                                    .left_0()
+                                                }),
+                                                (ix + 1 < count).then(|| {
+                                                    arrow(
+                                                        "viewer-next",
+                                                        IconName::ChevronRight,
+                                                        t!("viewer.next").into(),
+                                                        1,
+                                                    )
+                                                    .right_0()
+                                                }),
+                                            ]
+                                        })
+                                        .into_iter()
+                                        .flatten()
+                                        .flatten(),
+                                ),
+                        )
+                        .when(position.is_some(), |el| el.child(self.render_viewer_strip(viewer, cx))),
                 ),
         )
     }

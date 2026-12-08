@@ -395,6 +395,9 @@ viewer:
   pdf_more: "Mais %{count} páginas: baixe o arquivo para lê-las."
   unsupported_format: "Formato de imagem não suportado."
   close: "Fechar (Esc)"
+  previous: "Imagem anterior (←)"
+  next: "Próxima imagem (→)"
+  position: "%{size}, imagem %{index} de %{count}"
 notifications:
   title_in_channel: "%{sender} em %{channel}"
 typing:

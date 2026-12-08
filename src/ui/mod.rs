@@ -76,6 +76,13 @@ struct Viewer {
     error: Option<String>,
     /// PDF : pages rendues (vide pendant le rendu) et nombre total de pages.
     pdf: Option<(Vec<Arc<Image>>, u32)>,
+    /// The pictures of the same message, browsed with the arrows; empty
+    /// when the picture is alone.
+    gallery: Vec<FileInfo>,
+    /// Full pictures already asked for, and those received: going back to
+    /// one shows it at once.
+    requested: HashSet<String>,
+    loaded: HashMap<String, Arc<Image>>,
 }
 
 /// Marqueur du glisser de la poignée de redimensionnement.
@@ -1844,7 +1851,15 @@ impl ChatApp {
     /// Ouvre un PDF joint dans la visionneuse : ses pages rendues en images.
     fn open_pdf(&mut self, file: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
         self.send(Command::LoadPdf { file_id: file.id.clone() });
-        self.viewer = Some(Viewer { file, image: None, error: None, pdf: Some((Vec::new(), 0)) });
+        self.viewer = Some(Viewer {
+            file,
+            image: None,
+            error: None,
+            pdf: Some((Vec::new(), 0)),
+            gallery: Vec::new(),
+            requested: HashSet::new(),
+            loaded: HashMap::new(),
+        });
         window.focus(&self.viewer_focus, cx);
         cx.notify();
     }
@@ -1852,8 +1867,7 @@ impl ChatApp {
     /// Copies an attached image to the clipboard, at its full size.
     pub(crate) fn copy_image(&mut self, file: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
         // The viewer may hold it already.
-        let shown = self.viewer.as_ref().filter(|v| v.file.id == file.id && v.pdf.is_none());
-        if let Some(image) = shown.and_then(|v| v.image.clone()).filter(|_| !self.previews.contains_key(&file.id)) {
+        if let Some(image) = self.viewer.as_ref().and_then(|v| v.loaded.get(&file.id)).cloned() {
             self.image_to_clipboard(image.bytes().to_vec(), window, cx);
             return;
         }
@@ -1906,12 +1920,65 @@ impl ChatApp {
         true
     }
 
+    /// Opens a picture in the viewer, with the other pictures of its message
+    /// when that message is loaded.
     fn open_image(&mut self, file: FileInfo, window: &mut Window, cx: &mut Context<Self>) {
-        // L'aperçu s'affiche en attendant l'image complète.
-        let image = self.previews.get(&file.id).cloned();
-        self.send(Command::LoadFullImage { file_id: file.id.clone() });
-        self.viewer = Some(Viewer { file, image, error: None, pdf: None });
+        let gallery = self
+            .posts
+            .iter()
+            .map(|v| &v.post.metadata.files)
+            .find(|files| files.iter().any(|f| f.id == file.id))
+            .map(|files| self.gallery_of(files))
+            .unwrap_or_default();
+        self.open_gallery(file, gallery, window, cx);
+    }
+
+    /// The pictures of a message the viewer can browse: those whose preview
+    /// did not fail.
+    fn gallery_of(&self, files: &[FileInfo]) -> Vec<FileInfo> {
+        files.iter().filter(|f| f.is_image() && !self.failed_previews.contains(&f.id)).cloned().collect()
+    }
+
+    /// Opens `file` in the viewer; `gallery`, the pictures of its message,
+    /// can then be browsed with the arrows.
+    fn open_gallery(&mut self, file: FileInfo, gallery: Vec<FileInfo>, window: &mut Window, cx: &mut Context<Self>) {
+        let gallery = if gallery.len() > 1 && gallery.iter().any(|f| f.id == file.id) { gallery } else { Vec::new() };
+        self.viewer = Some(Viewer {
+            file: file.clone(),
+            image: None,
+            error: None,
+            pdf: None,
+            gallery,
+            requested: HashSet::new(),
+            loaded: HashMap::new(),
+        });
+        self.viewer_show(file, cx);
         window.focus(&self.viewer_focus, cx);
+    }
+
+    /// Shows another picture of the gallery: `delta` -1 for the previous
+    /// one, 1 for the next. Stops at both ends.
+    fn viewer_step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(viewer) = self.viewer.as_ref() else { return };
+        let Some(ix) = viewer.gallery.iter().position(|f| f.id == viewer.file.id) else { return };
+        let Some(file) = ix.checked_add_signed(delta).and_then(|ix| viewer.gallery.get(ix)).cloned() else { return };
+        self.viewer_show(file, cx);
+    }
+
+    /// Puts `file` in the viewer: its full picture if received, else its
+    /// preview while the full one loads. The next one is asked for too, so
+    /// that it is ready when the arrow is used.
+    fn viewer_show(&mut self, file: FileInfo, cx: &mut Context<Self>) {
+        let Some(viewer) = self.viewer.as_mut() else { return };
+        viewer.image = viewer.loaded.get(&file.id).or_else(|| self.previews.get(&file.id)).cloned();
+        viewer.error = None;
+        let next = viewer.gallery.iter().skip_while(|f| f.id != file.id).nth(1).map(|f| f.id.clone());
+        let wanted: Vec<String> =
+            std::iter::once(file.id.clone()).chain(next).filter(|id| viewer.requested.insert(id.clone())).collect();
+        viewer.file = file;
+        for file_id in wanted {
+            self.send(Command::LoadFullImage { file_id });
+        }
         cx.notify();
     }
 
@@ -3239,6 +3306,16 @@ impl ChatApp {
             "panneau-canal" => after(self, 400, window, cx, |this, window, cx| {
                 this.open_channel_card(point(px(600.), px(40.)), window, cx)
             }),
+            "carrousel" => {
+                self.select_channel("design".into(), cx);
+                after(self, 600, window, cx, |this, window, cx| {
+                    let file =
+                        this.posts.iter().flat_map(|v| v.post.metadata.files.iter()).find(|f| f.id == "f-d3").cloned();
+                    if let Some(file) = file {
+                        this.open_image(file, window, cx);
+                    }
+                });
+            }
             "visionneuse" => {
                 self.select_channel("design".into(), cx);
                 after(self, 600, window, cx, |this, window, cx| {
@@ -4325,13 +4402,25 @@ impl ChatApp {
                         Err(err) => self.flash(err.clone(), cx),
                     }
                 }
-                if let Some(viewer) = self.viewer.as_mut().filter(|v| v.file.id == file_id) {
+                if let Some(viewer) =
+                    self.viewer.as_mut().filter(|v| v.file.id == file_id || v.requested.contains(&file_id))
+                {
+                    // A picture asked for ahead is kept for when it is shown.
+                    let current = viewer.file.id == file_id;
                     match result.map(|bytes| (image_format(&bytes), bytes)) {
                         Ok((Some(format), bytes)) => {
-                            viewer.image = Some(Arc::new(Image::from_bytes(format, bytes.to_vec())));
+                            let image = Arc::new(Image::from_bytes(format, bytes.to_vec()));
+                            if current {
+                                viewer.image = Some(image.clone());
+                            }
+                            viewer.loaded.insert(file_id, image);
                         }
-                        Ok((None, _)) => viewer.error = Some(t!("viewer.unsupported_format").into()),
-                        Err(err) => viewer.error = Some(err),
+                        Ok((None, _)) if current => viewer.error = Some(t!("viewer.unsupported_format").into()),
+                        Err(err) if current => viewer.error = Some(err),
+                        // Asked for again if it is shown.
+                        _ => {
+                            viewer.requested.remove(&file_id);
+                        }
                     }
                 }
             }

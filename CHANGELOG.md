@@ -10,8 +10,15 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Added
+
+- The viewer goes through all the pictures of a message: arrows, the left
+  and right keys, and a strip of thumbnails under the picture.
+
 ### Fixed
 
+- On Windows, the demo and development builds no longer take over the Start
+  menu shortcut, so a pinned Matterfew no longer opens one of them.
 - A picture written in a message (`![alt](address)`), such as a GIF from a
   GIF picker, was not shown.
 - `serde_json` is updated to 1.0.157, past three security advisories

@@ -86,14 +86,25 @@ mod windows_impl {
     /// Fermer la fenêtre la masque dans la zone de notification.
     pub const CLOSE_TO_TRAY: bool = true;
 
+    /// Identity of the demo (`--demo`): its own taskbar group, so a pin made
+    /// from its window never launches the demo in place of the application.
+    const DEMO_AUMID: &str = "Matterfew.Demo";
+
     /// À appeler au démarrage : identité de l'application auprès de Windows.
     /// Windows n'affiche les notifications d'une application non installée
     /// que si un raccourci du menu Démarrer porte son identifiant : on crée
     /// (ou met à jour) ce raccourci, et on déclare nom et icône dans le
     /// registre utilisateur. Aucun droit administrateur n'est nécessaire.
-    pub fn init() {
+    ///
+    /// The shortcut is what a taskbar pin of the window launches. The demo
+    /// never writes it, and a development build only when there is none, so
+    /// that it keeps pointing at the installed application.
+    pub fn init(demo: bool) {
         unsafe {
-            let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(AUMID));
+            let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(if demo { DEMO_AUMID } else { AUMID }));
+        }
+        if demo {
+            return;
         }
         if let Err(err) = register_identity() {
             eprintln!("identité Windows non enregistrée : {err:#}");
@@ -117,6 +128,9 @@ mod windows_impl {
         let programs =
             dirs::data_dir().context("dossier AppData introuvable")?.join(r"Microsoft\Windows\Start Menu\Programs");
         let lnk = programs.join(format!("{DISPLAY_NAME}.lnk"));
+        if cfg!(debug_assertions) && lnk.exists() {
+            return Ok(());
+        }
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -466,7 +480,7 @@ mod unix_impl {
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     const APP_ID: &str = "io.github.orthagh.Matterfew";
 
-    pub fn init() {
+    pub fn init(_demo: bool) {
         // macOS : les notifications portent le nom et l'icône de l'application.
         #[cfg(target_os = "macos")]
         let _ = notify_rust::set_application(APP_ID);
@@ -1308,7 +1322,7 @@ mod manual_tests {
     #[test]
     #[ignore]
     fn toast() {
-        super::init();
+        super::init(false);
         let target = super::ClickTarget { team_id: "t1".into(), channel_id: "general".into() };
         super::show_notification("Léa Bernard dans Général", "Test de notification matterfew", Some(target)).unwrap();
         std::thread::sleep(std::time::Duration::from_secs(6));
