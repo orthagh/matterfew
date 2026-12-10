@@ -17,6 +17,10 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- Emojis under the names Mattermost gives them, such as
+  `:smiling_face_with_3_hearts:`, `:flag-fr:` or `:man-woman-boy:`, were
+  shown as text. The picker and reactions now use these names too, so the
+  web app shows the same emoji.
 - On Windows, the demo and development builds no longer take over the Start
   menu shortcut, so a pinned Matterfew no longer opens one of them.
 - A picture written in a message (`![alt](address)`), such as a GIF from a

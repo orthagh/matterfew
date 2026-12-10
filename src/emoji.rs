@@ -10,13 +10,22 @@ pub const TWEMOJI_SCHEME: &str = "mm-twemoji:";
 /// (`_tone2`, `_medium_skin_tone`…).
 pub fn find(name: &str) -> Option<String> {
     let name = name.trim_matches(':');
+    // Mattermost's own names come first: « smiling_face_with_3_hearts »,
+    // « flag-fr », and « email » for ✉️ where GitHub has 📧.
+    if let Some(e) = mattermost_names().get(name) {
+        return Some(e.to_string());
+    }
     if let Some(e) = emojis::get_by_shortcode(name) {
         return Some(e.as_str().to_string());
     }
     let by_name = |n: &str| {
         let wanted = n.replace(['_', '-'], " ");
-        emojis::iter().find(|e| e.name().eq_ignore_ascii_case(&wanted)).or_else(|| emojis::get_by_shortcode(n)).or_else(
-            || {
+        mattermost_names()
+            .get(n)
+            .and_then(|e| emojis::get(e).or_else(|| emojis::get(&e.replace('\u{fe0f}', ""))))
+            .or_else(|| emojis::iter().find(|e| e.name().eq_ignore_ascii_case(&wanted)))
+            .or_else(|| emojis::get_by_shortcode(n))
+            .or_else(|| {
                 // Noms d'emoji-data : « male-teacher » (« man_teacher »),
                 // « woman-raising-hand » (« woman_raising_hand »).
                 let alt = if let Some(rest) = n.strip_prefix("female-") {
@@ -27,8 +36,7 @@ pub fn find(name: &str) -> Option<String> {
                     n.to_string()
                 };
                 emojis::get_by_shortcode(&alt.replace('-', "_"))
-            },
-        )
+            })
     };
     if let Some(e) = by_name(name) {
         return Some(e.as_str().to_string());
@@ -60,6 +68,37 @@ pub fn find(name: &str) -> Option<String> {
         return Some(e.as_str().to_string());
     }
     None
+}
+
+/// Mattermost's names of the standard emojis: name → emoji.
+fn mattermost_names() -> &'static std::collections::HashMap<&'static str, &'static str> {
+    use std::sync::OnceLock;
+    static NAMES: OnceLock<std::collections::HashMap<&'static str, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        crate::emoji_data::EMOJIS.iter().flat_map(|(emoji, names)| names.iter().map(move |n| (*n, *emoji))).collect()
+    })
+}
+
+/// Mattermost's names of an emoji, its main one first, whether it is
+/// written with a variation selector or not.
+fn names_of(emoji: &str) -> Option<&'static [&'static str]> {
+    use std::sync::OnceLock;
+    static BY_EMOJI: OnceLock<std::collections::HashMap<String, &'static [&'static str]>> = OnceLock::new();
+    BY_EMOJI
+        .get_or_init(|| {
+            crate::emoji_data::EMOJIS.iter().map(|(emoji, names)| (emoji.replace('\u{fe0f}', ""), *names)).collect()
+        })
+        .get(&emoji.replace('\u{fe0f}', ""))
+        .copied()
+}
+
+/// The name an emoji is sent under (a reaction, a code in a message): the
+/// one Mattermost knows, else GitHub's.
+fn main_name(e: &emojis::Emoji) -> Option<String> {
+    names_of(e.as_str())
+        .and_then(|names| names.first())
+        .map(|n| n.to_string())
+        .or_else(|| e.shortcode().map(String::from))
 }
 
 /// Emoji Unicode pour un nom Mattermost, ou `:nom:` s'il est inconnu
@@ -192,10 +231,8 @@ pub fn catalog() -> &'static [EmojiGroup] {
                     emojis::Group::Symbols => "emoji.symbols",
                     emojis::Group::Flags => "emoji.flags",
                 };
-                let list = group
-                    .emojis()
-                    .filter_map(|e| e.shortcode().map(|code| (code.to_string(), e.as_str().to_string())))
-                    .collect();
+                let list =
+                    group.emojis().filter_map(|e| main_name(e).map(|name| (name, e.as_str().to_string()))).collect();
                 (label, list)
             })
             .collect()
@@ -203,17 +240,21 @@ pub fn catalog() -> &'static [EmojiGroup] {
 }
 
 /// Emojis standard dont un nom court commence par `prefix` : (nom, caractère).
-/// Les noms les plus courts d'abord (« smile » avant « smiley_cat »).
+/// Les noms les plus courts d'abord (« smile » avant « smiley_cat »). Both
+/// Mattermost's and GitHub's names are searched; the name given back is the
+/// one Mattermost knows.
 pub fn search(prefix: &str, limit: usize) -> Vec<(String, String)> {
     let prefix = prefix.to_lowercase();
-    let mut found: Vec<(String, String)> = emojis::iter()
-        .flat_map(|e| e.shortcodes().map(move |code| (code.to_string(), e.as_str().to_string())))
-        .filter(|(code, _)| code.starts_with(&prefix))
+    let mut found: Vec<(usize, String, String)> = emojis::iter()
+        .filter_map(|e| {
+            let mattermost = names_of(e.as_str()).unwrap_or_default().iter().copied();
+            let shortest = mattermost.chain(e.shortcodes()).filter(|n| n.starts_with(&prefix)).map(str::len).min()?;
+            Some((shortest, main_name(e)?, e.as_str().to_string()))
+        })
         .collect();
-    found.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
-    found.dedup_by(|a, b| a.1 == b.1);
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     found.truncate(limit);
-    found
+    found.into_iter().map(|(_, name, emoji)| (name, emoji)).collect()
 }
 
 #[cfg(test)]
@@ -223,7 +264,9 @@ mod tests {
     #[test]
     fn search_by_prefix() {
         let found = search("thumbs", 5);
-        assert!(found.iter().any(|(code, glyph)| code == "thumbsup" && glyph == "👍"));
+        // Found by either name, given back under Mattermost's main one.
+        assert!(found.iter().any(|(code, glyph)| code == "+1" && glyph == "👍"));
+        assert!(search("smiling_face_with_three", 5).iter().any(|(code, _)| code == "smiling_face_with_3_hearts"));
         assert!(search("zzzz", 5).is_empty());
     }
 
@@ -243,6 +286,11 @@ mod tests {
         assert_eq!(lookup("male-teacher_medium_skin_tone"), "👨🏽‍🏫");
         assert_eq!(lookup("female-technologist"), "👩‍💻");
         assert_eq!(lookup("woman-raising-hand"), "🙋‍♀️");
+        assert_eq!(lookup("smiling_face_with_3_hearts"), "🥰");
+        assert_eq!(lookup("smiling_face_with_three_hearts"), "🥰");
+        assert_eq!(lookup("flag-fr"), "🇫🇷");
+        assert_eq!(lookup("man-woman-boy"), "👨‍👩‍👦");
+        assert_eq!(lookup("male-doctor"), "👨‍⚕️");
         assert_eq!(lookup("inconnu_perso"), ":inconnu_perso:");
     }
 

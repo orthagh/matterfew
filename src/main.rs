@@ -16,6 +16,7 @@ mod demo;
 mod desktop;
 mod editor;
 mod emoji;
+mod emoji_data;
 mod fonts;
 mod fuzzy;
 mod hunspell;
