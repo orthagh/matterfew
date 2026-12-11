@@ -13,11 +13,14 @@
 use std::sync::OnceLock;
 
 /// Canal et équipe à ouvrir quand on clique sur une notification.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ClickTarget {
     /// Vide pour un message direct (pas d'équipe).
     pub team_id: String,
     pub channel_id: String,
+    /// The message notified, and the root of its thread when it is a reply.
+    pub post_id: String,
+    pub root_id: String,
 }
 
 /// Action demandée depuis l'icône de la zone de notification.
@@ -1308,7 +1311,7 @@ mod manual_tests_linux {
     #[test]
     #[ignore = "shows a desktop notification"]
     fn notification_closes_when_read() {
-        let target = ClickTarget { team_id: String::new(), channel_id: "probe-channel".into() };
+        let target = ClickTarget { channel_id: "probe-channel".into(), ..Default::default() };
         super::show_notification("Matterfew", "Test notification, closes by itself", Some(target)).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2500));
         super::close_notifications("probe-channel");
@@ -1323,7 +1326,7 @@ mod manual_tests {
     #[ignore]
     fn toast() {
         super::init(false);
-        let target = super::ClickTarget { team_id: "t1".into(), channel_id: "general".into() };
+        let target = super::ClickTarget { team_id: "t1".into(), channel_id: "general".into(), ..Default::default() };
         super::show_notification("Léa Bernard dans Général", "Test de notification matterfew", Some(target)).unwrap();
         std::thread::sleep(std::time::Duration::from_secs(6));
     }

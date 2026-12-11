@@ -1537,3 +1537,47 @@ fn e2e_visionneuse_parcourt_les_images_du_message() {
     w.1.simulate_keystroke("escape");
     w.1.read(|a, _| assert!(a.viewer.is_none()));
 }
+
+#[test]
+fn e2e_clic_sur_une_notification_montre_le_message() {
+    // Le clic sur une notification mène au message lui-même : une réponse
+    // dans son fil (avec les fils réduits, elle n'est pas dans le canal),
+    // un autre message mis en évidence dans le canal.
+    use crate::desktop::ClickTarget;
+    let mut w = demo_app();
+    let root = w.1.read(|a, _| a.posts.iter().find(|v| v.post.reply_count > 0).map(|v| v.post.clone()));
+    let root = root.expect("un fil dans « Général »");
+    w.1.update(|a, window, cx| a.open_thread(root.id.clone(), window, cx));
+    wait_for(&w, "réponses du fil", |a| a.thread.as_ref().is_some_and(|t| t.posts.iter().any(|p| p.post.is_reply())));
+    let reply =
+        w.1.read(|a, _| a.thread.as_ref().unwrap().posts.iter().find(|p| p.post.is_reply()).unwrap().post.clone());
+    w.1.update(|a, _, cx| {
+        a.thread = None;
+        a.select_channel("design".into(), cx);
+    });
+    wait_for(&w, "canal « design »", |a| a.posts.iter().all(|p| p.post.channel_id == "design"));
+
+    let target = ClickTarget {
+        channel_id: reply.channel_id.clone(),
+        post_id: reply.id.clone(),
+        root_id: reply.root_id.clone(),
+        ..Default::default()
+    };
+    w.1.update(|a, window, cx| a.open_target(target, window, cx));
+    w.1.read(|a, _| {
+        assert_eq!(a.channel_id.as_deref(), Some(reply.channel_id.as_str()));
+        assert_eq!(a.thread.as_ref().map(|t| t.root_id.as_str()), Some(reply.root_id.as_str()));
+        assert_eq!(a.revealed.as_deref(), Some(reply.id.as_str()));
+    });
+
+    w.1.update(|a, _, cx| {
+        a.thread = None;
+        a.select_channel("design".into(), cx);
+    });
+    wait_for(&w, "canal « design »", |a| a.posts.iter().all(|p| p.post.channel_id == "design"));
+    let target = ClickTarget { channel_id: root.channel_id.clone(), post_id: root.id.clone(), ..Default::default() };
+    w.1.update(|a, window, cx| a.open_target(target, window, cx));
+    wait_for(&w, "message mis en évidence", |a| a.revealed.as_deref() == Some(root.id.as_str()));
+    w.1.read(|a, _| assert!(a.thread.is_none(), "un message du canal n'ouvre pas de fil"));
+    w.1.draw();
+}

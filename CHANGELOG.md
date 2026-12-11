@@ -17,6 +17,9 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 
+- A click on a notification opens the message itself: a reply in its
+  thread, any other message shown in its channel. It only opened the
+  channel, where a reply in a followed thread is not shown.
 - Emojis under the names Mattermost gives them, such as
   `:smiling_face_with_3_hearts:`, `:flag-fr:` or `:man-woman-boy:`, were
   shown as text. The picker and reactions now use these names too, so the

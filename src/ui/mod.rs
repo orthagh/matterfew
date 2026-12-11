@@ -1022,18 +1022,38 @@ impl ChatApp {
     }
 
     /// Clic sur une notification : fenêtre au premier plan, bonne équipe,
-    /// bon canal.
+    /// bon canal, and the message itself: a reply in its thread (with
+    /// collapsed threads it is not in the channel), any other one shown in
+    /// the channel.
     fn open_target(&mut self, target: ClickTarget, window: &mut Window, cx: &mut Context<Self>) {
         self.bring_to_front(window);
+        let post = Post {
+            id: target.post_id.clone(),
+            channel_id: target.channel_id.clone(),
+            root_id: target.root_id.clone(),
+            ..Default::default()
+        };
         let other_team = !target.team_id.is_empty() && self.team_id.as_deref() != Some(target.team_id.as_str());
         if other_team {
             // Le canal sera ouvert quand les canaux de l'équipe seront chargés.
             self.settings.last_channels.insert(target.team_id.clone(), target.channel_id);
+            if !post.id.is_empty() {
+                self.pending_jump = Some(post);
+            }
             self.select_team(target.team_id, cx);
-        } else {
+            self.focus_composer(window, cx);
+        } else if post.is_reply() {
             self.select_channel(target.channel_id, cx);
+            self.open_thread(post.root_id, window, cx);
+            self.highlight_post(post.id, cx);
+        } else {
+            if post.id.is_empty() {
+                self.select_channel(target.channel_id, cx);
+            } else {
+                self.on_time_click(Pane::Channel, post, window, cx);
+            }
+            self.focus_composer(window, cx);
         }
-        self.focus_composer(window, cx);
     }
 
     /// Pastille de la barre des tâches et icône de la zone de notification :
@@ -4892,6 +4912,8 @@ impl ChatApp {
                     team_id.to_string()
                 },
                 channel_id: post.channel_id.clone(),
+                post_id: post.id.clone(),
+                root_id: post.root_id.clone(),
             };
             self.send(Command::Notify { title, body, target: Some(target) });
             let props = me.map(|m| &m.notify_props);
