@@ -36,7 +36,9 @@ jobs:
   check:
     name: Clippy et tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The Intel macOS runners are slow: clippy, tests and the Apple Silicon
+    # check take over an hour there without a cache.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -72,9 +74,11 @@ jobs:
             done
           fi
           exit "$status"
-      - name: Compilation pour Apple Silicon (comme la release)
+      # Build scripts and native code (Metal shaders, Objective-C) for Apple
+      # Silicon, as the release cross-compiles them; the release links it.
+      - name: Vérification pour Apple Silicon (comme la release)
         if: runner.os == 'macOS'
-        run: cargo build --locked --target aarch64-apple-darwin
+        run: cargo check --locked --target aarch64-apple-darwin
 
   audit:
     name: Dépendances (failles, licences, sources)
