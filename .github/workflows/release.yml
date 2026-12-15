@@ -85,8 +85,12 @@ jobs:
           - name: windows-x64
             os: windows-latest
             formats: nsis
+          # Built on an Intel runner for the Apple Silicon target: GitHub's
+          # Apple Silicon runners are often out of capacity, and a job left
+          # unpicked for 15 minutes is cancelled, holding the whole release.
           - name: macos-arm64
-            os: macos-15
+            os: macos-15-intel
+            target: aarch64-apple-darwin
             formats: dmg,app
             arch: aarch64
           - name: macos-x64
@@ -104,11 +108,22 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache-key: release-${{ matrix.name }}
+          target: ${{ matrix.target }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager
+      # For another target, the executable goes where cargo-packager takes
+      # it from (binaries-dir, target/dist).
       - name: Compilation optimisée
-        run: cargo build --profile dist --locked
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --profile dist --locked --target "${{ matrix.target }}"
+            mkdir -p target/dist
+            cp "target/${{ matrix.target }}/dist/matterfew" target/dist/matterfew
+          else
+            cargo build --profile dist --locked
+          fi
       # cargo-packager downloads AppRun with mode 0764 (0744 after umask) and
       # copies it into the AppDir; appimagetool now refuses an AppRun others
       # cannot execute. It keeps a file already in its cache, so provide it
@@ -134,7 +149,8 @@ jobs:
           else
             echo "::warning::Pas de clé de signature : paquets non signés, pas de mise à jour automatique."
           fi
-          cargo packager --profile dist --formats ${{ matrix.formats }} --verbose
+          cargo packager --profile dist --formats ${{ matrix.formats }} \
+            ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --verbose
       # An unsealed bundle is what macOS reports as "damaged": fail here rather
       # than on a user's machine.
       - name: macOS app signature (ad hoc) is valid
@@ -142,6 +158,13 @@ jobs:
         shell: bash
         run: |
           codesign --verify --deep --strict --verbose=2 target/packages/Matterfew.app
+          # The executable is built for the architecture the package is named after.
+          want=$([ "${{ matrix.arch }}" = aarch64 ] && echo arm64 || echo x86_64)
+          for exe in target/packages/Matterfew.app/Contents/MacOS/*; do
+            archs=$(lipo -archs "$exe")
+            echo "$exe: $archs"
+            [ "$archs" = "$want" ] || { echo "::error::$exe est $archs, attendu $want"; exit 1; }
+          done
           codesign --display --verbose=2 target/packages/Matterfew.app 2>&1 | grep -E "^(Identifier|Signature|CodeDirectory|Sealed Resources)"
       - name: "Application macOS pour la mise à jour (nom par architecture)"
         if: runner.os == 'macOS'

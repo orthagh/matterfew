@@ -40,7 +40,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # macOS on Intel: GitHub's Apple Silicon runners are often out of
+        # capacity. Apple Silicon is still built, by cross-compilation below,
+        # as the release does.
+        os: [ubuntu-24.04, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v5
       - name: Bibliothèques système (Linux)
@@ -49,6 +52,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           components: clippy
+          target: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
           # Cache des dépendances (Swatinem/rust-cache), par système.
           cache-key: ${{ matrix.os }}
       - name: Clippy (avertissements = erreurs)
@@ -68,6 +72,9 @@ jobs:
             done
           fi
           exit "$status"
+      - name: Compilation pour Apple Silicon (comme la release)
+        if: runner.os == 'macOS'
+        run: cargo build --locked --target aarch64-apple-darwin
 
   audit:
     name: Dépendances (failles, licences, sources)
