@@ -10,6 +10,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Added
 
 - The viewer goes through all the pictures of a message: arrows, the left
