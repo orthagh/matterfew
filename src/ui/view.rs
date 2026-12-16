@@ -3617,6 +3617,11 @@ impl ChatApp {
                     cx.stop_propagation();
                     return;
                 }
+                if k.key == "escape" && this.avatar_view.is_some() {
+                    this.close_avatar(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if k.key == "escape" && this.profile.is_some() {
                     this.close_profile(cx);
                     cx.stop_propagation();
@@ -3662,6 +3667,7 @@ impl ChatApp {
             .children(self.render_dialog(cx))
             .children(self.render_emoji_picker(cx))
             .children(self.render_profile_card(cx))
+            .children(self.render_avatar_view(cx))
             .children(self.render_link_menu(cx))
             .children(self.render_context_popup())
             .children(self.render_team_card(cx))
@@ -3683,9 +3689,21 @@ impl ChatApp {
             .is_some_and(|partner| partner == uid);
         let name = self.user_name(&uid);
         let mut photo = Avatar::new().name(name.clone()).size(px(96.));
+        let has_photo = self.avatars.contains_key(&uid);
         if let Some(image) = self.avatars.get(&uid) {
             photo = photo.src(image.clone());
         }
+        // A click on the picture shows it full size.
+        let photo = div().id("profile-photo").rounded_full().child(photo).when(has_photo, |el| {
+            let uid = uid.clone();
+            el.cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(SharedString::from(t!("profile.enlarge_photo")))
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.open_avatar(uid.clone(), cx)))
+        });
         let medallion =
             div().relative().flex_none().size(px(106.)).p(px(5.)).rounded_full().bg(p.center_bg).child(photo).child(
                 div()
@@ -3955,6 +3973,84 @@ impl ChatApp {
                         .shadow_xl()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(body),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// A profile picture full size, above the card it was opened from:
+    /// a click outside it or Escape goes back to the card.
+    fn render_avatar_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let uid = self.avatar_view.as_ref()?;
+        let image = self.avatars.get(uid)?.clone();
+        let light = white();
+        let username = self.users.get(uid).map(|u| format!("@{}", u.username)).unwrap_or_default();
+        let action = |id: &'static str, icon: IconName, tip: SharedString| {
+            div()
+                .id(id)
+                .p_2()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(light.opacity(0.85))
+                .hover(|s| s.bg(light.opacity(0.12)).text_color(light))
+                .child(Icon::new(icon).size(px(20.)))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        };
+        let bytes = image.bytes().to_vec();
+        Some(
+            div()
+                .id("avatar-view")
+                .occlude()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(self.palette.center_bg.blend(black().opacity(0.9)))
+                .text_color(light)
+                .on_click(cx.listener(|this, _, _, cx| this.close_avatar(cx)))
+                .child(
+                    v_flex()
+                        .size_full()
+                        .child(
+                            h_flex()
+                                .h(px(60.))
+                                .flex_none()
+                                .px_5()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().truncate().font_semibold().child(self.user_name(uid)))
+                                        .child(div().caption_size().text_color(light.opacity(0.6)).child(username)),
+                                )
+                                .child(action("avatar-copy", IconName::Copy, t!("image.copy").into()).on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.image_to_clipboard(bytes.clone(), window, cx);
+                                    }),
+                                ))
+                                .child(action("avatar-close", IconName::X, t!("viewer.close").into()).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close_avatar(cx);
+                                    }),
+                                )),
+                        )
+                        .child(
+                            div().flex_1().min_h_0().flex().items_center().justify_center().p_6().child(
+                                // Mattermost keeps pictures at 128 px: shown larger
+                                // than that, but not so much that it turns to mush.
+                                img(image)
+                                    .id("avatar-picture")
+                                    .size(px(320.))
+                                    .max_w_full()
+                                    .max_h_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .rounded(px(16.))
+                                    .on_click(|_, _, cx| cx.stop_propagation()),
+                            ),
+                        ),
                 )
                 .into_any_element(),
         )

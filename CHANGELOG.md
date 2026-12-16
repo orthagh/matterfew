@@ -10,6 +10,9 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ## [Unreleased]
 
+### Added
+- Click the picture in a profile card to see it full size.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added

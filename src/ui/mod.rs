@@ -359,6 +359,8 @@ pub struct ChatApp {
     /// Administrateurs de chaque canal chargé.
     channel_admins: HashMap<String, Vec<String>>,
     profile: Option<ProfileCard>,
+    /// Person whose profile picture is shown full size, above their card.
+    avatar_view: Option<String>,
     /// Carte de l'équipe ouverte (clic sur son nom), en modification ou non.
     team_card: Option<bool>,
     /// Panneau « canal » en modification (description, en-tête).
@@ -841,6 +843,7 @@ impl ChatApp {
             members: HashMap::new(),
             channel_admins: HashMap::new(),
             profile: None,
+            avatar_view: None,
             team_card: None,
             channel_editing: false,
             channel_purpose_input,
@@ -3007,8 +3010,23 @@ impl ChatApp {
     }
 
     fn close_profile(&mut self, cx: &mut Context<Self>) {
+        self.avatar_view = None;
         if self.profile.take().is_some() {
             self.card_closed_at = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    /// Shows a profile picture full size, over the card it was clicked in.
+    fn open_avatar(&mut self, user_id: String, cx: &mut Context<Self>) {
+        if self.avatars.contains_key(&user_id) {
+            self.avatar_view = Some(user_id);
+            cx.notify();
+        }
+    }
+
+    fn close_avatar(&mut self, cx: &mut Context<Self>) {
+        if self.avatar_view.take().is_some() {
             cx.notify();
         }
     }
@@ -3279,6 +3297,10 @@ impl ChatApp {
                 if let Some(view::dialogs::Dialog::ChannelSettings { confirm, .. }) = this.dialog.as_mut() {
                     *confirm = Some(view::manage::ChannelDanger::Archive);
                 }
+            }),
+            "photo-profil" => after(self, 600, window, cx, |this, window, cx| {
+                this.open_profile("u2".into(), point(px(420.), px(160.)), window, cx);
+                this.open_avatar("u2".into(), cx);
             }),
             "raccourcis" => after(self, 500, window, cx, |this, _, cx| this.open_shortcuts(cx)),
             "ne-pas-deranger" => after(self, 500, window, cx, |this, window, cx| {

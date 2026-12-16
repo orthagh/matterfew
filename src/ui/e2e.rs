@@ -155,6 +155,26 @@ fn e2e_profil_au_clic_puis_echap() {
 }
 
 #[test]
+fn e2e_photo_de_profil_en_grand() {
+    let mut w = demo_app();
+    wait_for(&w, "photo de u2 reçue", |a| a.avatars.contains_key("u2"));
+    w.1.update(|a, window, cx| a.open_profile("u2".into(), point(px(400.), px(200.)), window, cx));
+    // Without a picture, nothing to enlarge.
+    w.1.update(|a, _, cx| a.open_avatar("u3".into(), cx));
+    w.1.read(|a, _| assert!(a.avatar_view.is_none()));
+    w.1.update(|a, _, cx| a.open_avatar("u2".into(), cx));
+    w.1.read(|a, _| assert_eq!(a.avatar_view.as_deref(), Some("u2")));
+    w.1.draw();
+    // Escape goes back to the card, then closes it.
+    w.1.simulate_keystroke("escape");
+    w.0.run_until_parked();
+    w.1.read(|a, _| assert!(a.avatar_view.is_none() && a.profile.is_some()));
+    w.1.simulate_keystroke("escape");
+    w.0.run_until_parked();
+    w.1.read(|a, _| assert!(a.profile.is_none()));
+}
+
+#[test]
 fn e2e_brouillon_garde_par_canal() {
     let mut w = demo_app();
     w.1.update(|a, window, cx| {

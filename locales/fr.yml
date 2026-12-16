@@ -502,6 +502,7 @@ messages:
   jump_to_present: "Revenir au présent"
   new_messages: "Nouveaux messages"
 profile:
+  enlarge_photo: "Afficher la photo en grand"
   local_time: "%{time} heure locale"
   system_admin: "Administrateur système"
   send_message: "Envoyer un message"

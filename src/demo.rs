@@ -569,6 +569,8 @@ pub fn start() -> Backend {
             ] {
                 send(Event::TeamIcon { team_id: team.into(), bytes: Arc::new(png.to_vec()) });
             }
+            // A profile picture, at the size Mattermost keeps them.
+            send(Event::Avatar { user_id: "u2".into(), bytes: Arc::new(bmp(128, 128, 0x7a3fd1, 0xffbc1f)) });
             send(Event::TeamUnreads(vec![TeamUnread {
                 team_id: "t2".into(),
                 msg_count_root: 3,
