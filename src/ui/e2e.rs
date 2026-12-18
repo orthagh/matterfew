@@ -1609,12 +1609,14 @@ fn e2e_long_collage_curseur_visible_et_zone_agrandie() {
     w.1.draw();
     let long: String = (1..=40).map(|i| format!("ligne {i}\n")).collect::<String>() + "fin";
     w.0.write_to_clipboard(gpui_kit::ClipboardItem::new_string(long));
-    w.1.simulate_keystroke("ctrl-v");
+    // Cmd+V on macOS, Ctrl+V elsewhere.
+    w.1.simulate_keystroke("secondary-v");
     for _ in 0..4 {
         w.0.run_until_parked();
         w.1.draw();
     }
     w.1.read(|a, cx| {
+        assert!(a.composer.read(cx).value().ends_with("ligne 40\nfin"), "texte non collé");
         let g = a.composer.read(cx).prepaint_caret_geometry().unwrap();
         let (caret, view, scroll) = (g.cursor_bounds(), g.input_bounds(), g.scroll_offset());
         // The caret, at the end of the pasted text, is in sight.
