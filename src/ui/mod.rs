@@ -395,6 +395,11 @@ pub struct ChatApp {
     /// Dernier texte vu par zone de saisie : distingue la frappe d'un
     /// simple déplacement du curseur.
     composer_seen: HashMap<Pane, String>,
+    /// Per composer: text length last seen, and frames left to check that
+    /// the caret is in sight after an edit.
+    caret_watch: HashMap<Pane, (usize, u8)>,
+    /// Most lines a composer grows to, from the window height.
+    composer_rows: usize,
     /// Règles Autolink du serveur (en plus de celles de ui.json).
     server_autolinks: Vec<crate::autolink::RuleDef>,
     /// Images sans aperçu possible (affichées en carte de fichier).
@@ -880,6 +885,8 @@ impl ChatApp {
             composer_focused: None,
             spell_popup: None,
             composer_seen: HashMap::new(),
+            caret_watch: HashMap::new(),
+            composer_rows: 0,
             server_autolinks: Vec::new(),
             failed_previews: HashSet::new(),
             channel_files: HashMap::new(),
@@ -2363,6 +2370,52 @@ impl ChatApp {
         self.composer_focused = [Pane::Channel, Pane::Thread]
             .into_iter()
             .find(|pane| self.composer_for(*pane).read(cx).focus_handle(cx).is_focused(window));
+        self.fit_composers(window, cx);
+        self.reveal_carets(cx);
+    }
+
+    /// A long text makes the composer grow up to about 40% of the window
+    /// height, and never less than 8 lines.
+    fn fit_composers(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let line = self.composer.read(cx).line_height().unwrap_or(px(20.));
+        let rows = composer_max_rows(window.viewport_size().height, line);
+        if rows == self.composer_rows {
+            return;
+        }
+        self.composer_rows = rows;
+        for state in [self.composer.clone(), self.thread_composer.clone()] {
+            state.update(cx, |s, cx| s.set_auto_grow(1, rows, cx));
+        }
+    }
+
+    /// After pasting a long text the caret was left out of sight: the input
+    /// scrolls with the height the text had before the paste. On the frames
+    /// that follow an edit, a caret out of sight is scrolled back into view.
+    fn reveal_carets(&mut self, cx: &mut Context<Self>) {
+        for pane in [Pane::Channel, Pane::Thread] {
+            let state = self.composer_for(pane).clone();
+            let (len, geometry) = {
+                let s = state.read(cx);
+                (s.value().len(), s.prepaint_caret_geometry())
+            };
+            let watch = self.caret_watch.entry(pane).or_insert((len, 0));
+            if watch.0 != len {
+                *watch = (len, 3);
+            }
+            if watch.1 == 0 {
+                continue;
+            }
+            watch.1 -= 1;
+            let Some(g) = geometry else { continue };
+            let (caret, view, offset) = (g.cursor_bounds(), g.input_bounds(), g.scroll_offset());
+            let Some(y) =
+                reveal_offset(caret.top() - view.top(), caret.bottom() - view.top(), view.size.height, offset.y)
+            else {
+                continue;
+            };
+            watch.1 = 0;
+            state.update(cx, |s, cx| s.set_scroll_offset(point(offset.x, y), cx));
+        }
     }
 
     pub(crate) fn copy(&mut self, text: String, what: &str, cx: &mut Context<Self>) {
@@ -3230,6 +3283,14 @@ impl ChatApp {
         match scene.as_str() {
             "bots" => self.select_channel("backend".into(), cx),
             "design" => self.select_channel("design".into(), cx),
+            "long-texte" => after(self, 600, window, cx, |this, window, cx| {
+                let text: String =
+                    (1..=40).map(|i| format!("Ligne {i} d'un long texte collé.\n")).collect::<String>() + "Fin.";
+                this.composer.update(cx, |s, cx| {
+                    s.focus(window, cx);
+                    s.insert(text, window, cx);
+                });
+            }),
             "edition" => {
                 self.select_channel("backend".into(), cx);
                 after(self, 700, window, cx, |this, window, cx| {
@@ -5070,6 +5131,24 @@ fn to_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// Most lines a composer grows to in a window this tall: about 40% of it,
+/// from 8 lines up to 30.
+fn composer_max_rows(window_height: Pixels, line_height: Pixels) -> usize {
+    ((window_height * 0.4) / line_height.max(px(1.))).floor().clamp(8., 30.) as usize
+}
+
+/// The vertical scroll that brings a caret back in sight, `None` when it is
+/// already. `top` and `bottom` are the caret's place in the text.
+fn reveal_offset(top: Pixels, bottom: Pixels, height: Pixels, scroll: Pixels) -> Option<Pixels> {
+    if bottom + scroll > height + px(0.5) {
+        Some((height - bottom).min(px(0.)))
+    } else if top + scroll < px(-0.5) {
+        Some(-top)
+    } else {
+        None
+    }
+}
+
 fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
@@ -5148,6 +5227,25 @@ fn collapsed_threads_enabled(config: &HashMap<String, String>, prefs: &[Preferen
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hauteur_max_de_la_zone_de_saisie() {
+        use gpui_kit::px;
+        assert_eq!(super::composer_max_rows(px(300.), px(20.)), 8);
+        assert_eq!(super::composer_max_rows(px(1000.), px(20.)), 20);
+        assert_eq!(super::composer_max_rows(px(4000.), px(20.)), 30);
+    }
+
+    #[test]
+    fn curseur_ramene_dans_la_zone() {
+        use gpui_kit::px;
+        // Already in sight.
+        assert_eq!(super::reveal_offset(px(40.), px(60.), px(160.), px(0.)), None);
+        // Below, after a paste: the text scrolls up to show it at the bottom.
+        assert_eq!(super::reveal_offset(px(800.), px(820.), px(160.), px(0.)), Some(px(-660.)));
+        // Above.
+        assert_eq!(super::reveal_offset(px(20.), px(40.), px(160.), px(-100.)), Some(px(-20.)));
+    }
+
     use super::{HashMap, Preference, collapsed_threads_enabled};
 
     fn pref(v: &str) -> Vec<Preference> {

@@ -1601,3 +1601,29 @@ fn e2e_clic_sur_une_notification_montre_le_message() {
     w.1.read(|a, _| assert!(a.thread.is_none(), "un message du canal n'ouvre pas de fil"));
     w.1.draw();
 }
+
+#[test]
+fn e2e_long_collage_curseur_visible_et_zone_agrandie() {
+    let mut w = demo_app();
+    w.1.update(|a, window, cx| a.focus_composer(window, cx));
+    w.1.draw();
+    let long: String = (1..=40).map(|i| format!("ligne {i}\n")).collect::<String>() + "fin";
+    w.0.write_to_clipboard(gpui_kit::ClipboardItem::new_string(long));
+    w.1.simulate_keystroke("ctrl-v");
+    for _ in 0..4 {
+        w.0.run_until_parked();
+        w.1.draw();
+    }
+    w.1.read(|a, cx| {
+        let g = a.composer.read(cx).prepaint_caret_geometry().unwrap();
+        let (caret, view, scroll) = (g.cursor_bounds(), g.input_bounds(), g.scroll_offset());
+        // The caret, at the end of the pasted text, is in sight.
+        assert!(
+            caret.top() + scroll.y >= view.top() && caret.bottom() + scroll.y <= view.bottom() + px(0.5),
+            "curseur {caret:?} décalé de {scroll:?} hors de {view:?}"
+        );
+        // The composer grew past its former 8 lines, as the window allows.
+        assert!(a.composer_rows > 8, "{} lignes", a.composer_rows);
+        assert!(view.size.height > g.line_height() * 8.5, "{:?}", view.size.height);
+    });
+}

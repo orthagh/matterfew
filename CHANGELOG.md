@@ -13,6 +13,12 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 ### Added
 - Click the picture in a profile card to see it full size.
 
+### Changed
+- The message box grows with long texts, up to about 40% of the window.
+
+### Fixed
+- After pasting a long text, the cursor and the end of the text stay in sight.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added
