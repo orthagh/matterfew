@@ -1255,6 +1255,13 @@ impl ChatApp {
         bot.then(|| name.unwrap_or_else(|| post.user_id.clone()))
     }
 
+    /// The name a message goes out under: the one a webhook goes by, else its
+    /// author's. A webhook is posted under the account of whoever set it up,
+    /// whose name is not the one to show.
+    pub(super) fn author_name(&self, post: &Post) -> String {
+        rich::override_username(post).unwrap_or_else(|| self.user_name(&post.user_id))
+    }
+
     /// Whether two messages are told by the same voice, so that the second
     /// may go without its author's name. A webhook is posted under the account
     /// of whoever set it up: that person writing right after it is another
@@ -1391,7 +1398,7 @@ impl ChatApp {
                             entity.update(cx, |this, cx| this.open_profile(uid, at, window, cx));
                         })
                     })
-                    .child(bot_name.clone().unwrap_or_else(|| self.user_name(&post.user_id)))
+                    .child(self.author_name(post))
             })
             .when(bot_name.is_none(), |el| el.children(self.status_emoji(&post.user_id, 16., cx)))
             .when(is_bot, |el| {
@@ -7593,10 +7600,33 @@ fn bot_summary(post: &Post) -> (String, Option<String>) {
     (lines.join(" — "), None)
 }
 
+/// What a desktop notification says of a message: its text, or for a message
+/// made of an attachment alone (most webhooks), the line that sums it up.
+pub(super) fn notification_body(post: &Post) -> String {
+    let text = crate::markdown::plain_text(&post.message);
+    if !text.trim().is_empty() {
+        return text;
+    }
+    crate::markdown::plain_text(&bot_summary(post).0)
+}
+
 #[cfg(test)]
 mod bot_tests {
-    use super::bot_summary;
+    use super::{bot_summary, notification_body};
     use crate::api::Post;
+
+    #[test]
+    fn a_notification_sums_up_a_webhook_that_has_no_text() {
+        let alert = Post {
+            props: serde_json::json!({ "from_webhook": "true", "attachments": [{
+                "pretext": "**Alert** fired", "title": "Disk almost full", "title_link": "https://gitlab.example/alerts/7"
+            }] }),
+            ..Default::default()
+        };
+        assert_eq!(notification_body(&alert), "Alert fired — Disk almost full");
+        let written = Post { message: "Deploying **now**".into(), props: alert.props.clone(), ..Default::default() };
+        assert_eq!(notification_body(&written), "Deploying now");
+    }
 
     #[test]
     fn plugin_github_reconnu_et_resume() {

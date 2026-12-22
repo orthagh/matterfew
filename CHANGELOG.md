@@ -18,6 +18,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 
 ### Fixed
 - After pasting a long text, the cursor and the end of the text stay in sight.
+- The notification of a webhook (GitLab…) names the webhook, not whoever
+  set it up, and shows what its attachment says instead of nothing.
 
 ## [0.8.0] - 2026-12-15
 

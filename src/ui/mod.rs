@@ -4979,15 +4979,7 @@ impl ChatApp {
             thread_visible: self.thread.as_ref().is_some_and(|t| t.root_id == post.root_id),
         });
         if notify {
-            let sender = self.user_name(&post.user_id);
-            let title = match self.channels.get(&post.channel_id) {
-                Some(state) if !state.channel.is_direct() => {
-                    t!("notifications.title_in_channel", sender = sender, channel = self.channel_title(&state.channel))
-                        .into()
-                }
-                _ => sender,
-            };
-            let body = markdown::plain_text(&post.message);
+            let (title, body) = self.notification(&post);
             let target = ClickTarget {
                 team_id: if team_id.is_empty() {
                     self.team_id.clone().unwrap_or_default()
@@ -5065,6 +5057,19 @@ impl ChatApp {
 
     fn me_id(&self) -> &str {
         self.me.as_ref().map(|u| u.id.as_str()).unwrap_or_default()
+    }
+
+    /// Title and text of the desktop notification for a message.
+    fn notification(&self, post: &Post) -> (String, String) {
+        let sender = self.author_name(post);
+        let title = match self.channels.get(&post.channel_id) {
+            Some(state) if !state.channel.is_direct() => {
+                t!("notifications.title_in_channel", sender = sender, channel = self.channel_title(&state.channel))
+                    .into()
+            }
+            _ => sender,
+        };
+        (title, view::notification_body(post))
     }
 
     fn user_name(&self, user_id: &str) -> String {

@@ -1450,6 +1450,35 @@ fn a_picture_written_in_a_message_is_fetched_and_given_its_box() {
     wait_for(&w, "the picture of the message", |a| a.external_images.contains_key(gif));
 }
 
+/// A webhook is posted under the account of whoever set it up: its
+/// notification is announced under the name the webhook goes by, and says
+/// what its attachment is about.
+#[test]
+fn a_webhook_is_announced_under_the_name_it_goes_by() {
+    let w = demo_app();
+    let channel = w.1.read(|a, _| a.channel_id.clone().expect("a channel is shown"));
+    let alert: crate::api::Post = serde_json::from_value(serde_json::json!({
+        "id": "p-alert", "create_at": 4_000_000_000_000_i64, "update_at": 4_000_000_000_000_i64, "user_id": "u2",
+        "channel_id": channel, "message": "",
+        "props": { "from_webhook": "true", "override_username": "GitLab", "attachments": [{ "title": "Disk almost full" }] }
+    }))
+    .unwrap();
+    w.1.read(|a, _| {
+        let owner = a.user_name("u2");
+        assert_ne!(owner, "…", "the owner of the webhook is known");
+        let (title, body) = a.notification(&alert);
+        assert!(title.starts_with("GitLab "), "{title}");
+        assert!(!title.contains(&owner), "{title}");
+        assert_eq!(body, "Disk almost full");
+
+        // Without a name of its own, a message is announced by its author.
+        let plain = crate::api::Post { props: serde_json::Value::Null, message: "Hello".into(), ..alert.clone() };
+        let (title, body) = a.notification(&plain);
+        assert!(title.starts_with(&owner), "{title}");
+        assert_eq!(body, "Hello");
+    });
+}
+
 /// The Markdown view asks for a picture by the very address it was loaded
 /// under (entities of our tag decoded), with a size or without: it is found.
 #[test]
