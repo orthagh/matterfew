@@ -1455,7 +1455,7 @@ fn a_picture_written_in_a_message_is_fetched_and_given_its_box() {
 /// what its attachment is about.
 #[test]
 fn a_webhook_is_announced_under_the_name_it_goes_by() {
-    let w = demo_app();
+    let mut w = demo_app();
     let channel = w.1.read(|a, _| a.channel_id.clone().expect("a channel is shown"));
     let alert: crate::api::Post = serde_json::from_value(serde_json::json!({
         "id": "p-alert", "create_at": 4_000_000_000_000_i64, "update_at": 4_000_000_000_000_i64, "user_id": "u2",
@@ -1476,6 +1476,26 @@ fn a_webhook_is_announced_under_the_name_it_goes_by() {
         let (title, body) = a.notification(&plain);
         assert!(title.starts_with(&owner), "{title}");
         assert_eq!(body, "Hello");
+
+        // A member who writes the name of a webhook on a message of their
+        // own is still announced as themself.
+        let disguised = crate::api::Post {
+            props: serde_json::json!({ "override_username": "GitLab" }),
+            message: "Hello".into(),
+            ..alert.clone()
+        };
+        assert!(a.notification(&disguised).0.starts_with(&owner));
+
+        // So is anyone in a direct message, webhook or not.
+        let direct = a.channels.values().find(|s| s.channel.is_direct()).expect("a direct message").channel.id.clone();
+        let whispered = crate::api::Post { channel_id: direct, ..alert.clone() };
+        assert_eq!(a.notification(&whispered).0, owner);
+    });
+
+    // And where the server lets no webhook choose its name, none is shown.
+    w.1.update(|a, _, _| {
+        a.server_config.insert("EnablePostUsernameOverride".into(), "false".into());
+        assert_eq!(a.author_name(&alert), a.user_name("u2"));
     });
 }
 

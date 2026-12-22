@@ -5061,13 +5061,16 @@ impl ChatApp {
 
     /// Title and text of the desktop notification for a message.
     fn notification(&self, post: &Post) -> (String, String) {
-        let sender = self.author_name(post);
         let title = match self.channels.get(&post.channel_id) {
-            Some(state) if !state.channel.is_direct() => {
-                t!("notifications.title_in_channel", sender = sender, channel = self.channel_title(&state.channel))
-                    .into()
-            }
-            _ => sender,
+            Some(state) if !state.channel.is_direct() => t!(
+                "notifications.title_in_channel",
+                sender = self.author_name(post),
+                channel = self.channel_title(&state.channel)
+            )
+            .into(),
+            // A direct message is announced by the account it comes from,
+            // whatever name it claims, as the server itself does.
+            _ => self.user_name(&post.user_id),
         };
         (title, view::notification_body(post))
     }

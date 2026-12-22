@@ -216,9 +216,12 @@ pub fn code_event(message: &str) -> Option<CodeEvent> {
     })
 }
 
-/// Nom affiché à la place de l'auteur (webhooks avec `override_username`).
+/// The name a webhook asks to be shown under, in place of the account that
+/// owns it. Only a webhook may: any member can write the same property on a
+/// message of their own, and would pass for someone else.
 pub fn override_username(post: &Post) -> Option<String> {
-    post.props.get("override_username").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+    let name = post.props.get("override_username").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    post.is_webhook_post().then(|| name.to_string())
 }
 
 /// What stands for the author of a message posted through an incoming webhook.
@@ -362,7 +365,7 @@ mod tests {
     #[test]
     fn reads_gitlab_style_attachments() {
         let post = post_with(
-            json!({"override_username": "GitLab", "attachments": [{
+            json!({"from_webhook": "true", "override_username": "GitLab", "attachments": [{
                 "color": "good", "title": "MR !42 fusionnée", "title_link": "https://gitlab/x/42",
                 "text": "**fix** : export CSV", "fields": [{"title": "Pipeline", "value": 1234, "short": true}],
                 "actions": [{"id": "ok", "name": "Valider", "type": "button", "style": "primary"}]
@@ -375,6 +378,9 @@ mod tests {
         assert_eq!(a.actions[0].name, "Valider");
         assert_eq!(attachment_color(&a.color), Some("#3db887"));
         assert_eq!(override_username(&post).as_deref(), Some("GitLab"));
+        // The same name on a message that is not a webhook's is a disguise.
+        let disguised = post_with(json!({"override_username": "GitLab"}), json!({}));
+        assert!(override_username(&disguised).is_none());
     }
 
     #[test]

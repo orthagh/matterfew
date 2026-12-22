@@ -1250,7 +1250,7 @@ impl ChatApp {
     /// The integration a message speaks for, if it is not a person's own:
     /// the name a webhook goes by, or the bot account.
     pub(super) fn bot_identity(&self, post: &Post) -> Option<String> {
-        let name = rich::override_username(post);
+        let name = self.webhook_name(post);
         let bot = post.is_bot_post() || name.is_some() || self.users.get(&post.user_id).is_some_and(|u| u.is_bot);
         bot.then(|| name.unwrap_or_else(|| post.user_id.clone()))
     }
@@ -1259,7 +1259,14 @@ impl ChatApp {
     /// author's. A webhook is posted under the account of whoever set it up,
     /// whose name is not the one to show.
     pub(super) fn author_name(&self, post: &Post) -> String {
-        rich::override_username(post).unwrap_or_else(|| self.user_name(&post.user_id))
+        self.webhook_name(post).unwrap_or_else(|| self.user_name(&post.user_id))
+    }
+
+    /// The name a webhook goes by, where the server lets webhooks choose one
+    /// (`EnablePostUsernameOverride`).
+    pub(super) fn webhook_name(&self, post: &Post) -> Option<String> {
+        let allowed = self.server_config.get("EnablePostUsernameOverride").map(String::as_str) == Some("true");
+        rich::override_username(post).filter(|_| allowed)
     }
 
     /// Whether two messages are told by the same voice, so that the second
@@ -1352,7 +1359,7 @@ impl ChatApp {
         let confirming = self.confirm_delete.as_deref() == Some(post.id.as_str());
         let highlighted = self.mentions_me(post) || self.revealed.as_deref() == Some(post.id.as_str());
 
-        let bot_name = rich::override_username(post);
+        let bot_name = self.webhook_name(post);
         // Bots (GitHub…) : longs messages réduits, dépliables.
         let is_bot =
             post.is_bot_post() || bot_name.is_some() || self.users.get(&post.user_id).is_some_and(|u| u.is_bot);

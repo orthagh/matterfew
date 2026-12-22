@@ -379,7 +379,7 @@ impl Demo {
             demo.posts.get_mut("backend").and_then(|l| l.iter_mut().find(|p| p.create_at == now - 80 * m))
         {
             post.props = serde_json::json!({
-                "from_bot": "true",
+                "from_webhook": "true",
                 "override_username": "github",
                 "attachments": [{
                     "color": "#24292f",
@@ -400,7 +400,7 @@ impl Demo {
             demo.posts.get_mut("backend").and_then(|l| l.iter_mut().find(|p| p.create_at == now - 79 * m))
         {
             post.props = serde_json::json!({
-                "from_bot": "true",
+                "from_webhook": "true",
                 "override_username": "github",
                 "attachments": [{
                     "color": "#2da44e",
@@ -415,7 +415,7 @@ impl Demo {
             demo.posts.get_mut("backend").and_then(|l| l.iter_mut().find(|p| p.create_at == now - 78 * m))
         {
             post.props = serde_json::json!({
-                "from_bot": "true",
+                "from_webhook": "true",
                 "override_username": "github",
                 "attachments": [{
                     "color": "#8250df",
@@ -559,7 +559,10 @@ pub fn start() -> Backend {
                         ..Default::default()
                     },
                 ],
-                config: HashMap::from([("CollapsedThreads".to_string(), "default_on".to_string())]),
+                config: HashMap::from([
+                    ("CollapsedThreads".to_string(), "default_on".to_string()),
+                    ("EnablePostUsernameOverride".to_string(), "true".to_string()),
+                ]),
                 prefs: demo_preferences(),
             });
             // Logos des équipes (pictogrammes dessinés pour la démo).

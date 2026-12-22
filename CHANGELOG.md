@@ -20,6 +20,8 @@ then push the `vx.y.z` tag. The GitHub release reuses that section.
 - After pasting a long text, the cursor and the end of the text stay in sight.
 - The notification of a webhook (GitLab…) names the webhook, not whoever
   set it up, and shows what its attachment says instead of nothing.
+- A member can no longer pass for someone else by writing a webhook's name
+  on a message of their own, and Linux notifications show markup as text.
 
 ## [0.8.0] - 2026-12-15
 

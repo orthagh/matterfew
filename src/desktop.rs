@@ -988,6 +988,16 @@ mod unix_impl {
         const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
         const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
+        /// The text of a notification as the desktop must be given it. Where
+        /// the desktop reads markup there (`body-markup`: bold, links,
+        /// pictures), what a message says must not be taken for some.
+        fn body_text(body: &str, reads_markup: bool) -> String {
+            if !reads_markup {
+                return body.to_string();
+            }
+            body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        }
+
         pub fn notify(title: &str, body: &str, target: Option<ClickTarget>) -> anyhow::Result<()> {
             let tx = bus().as_ref().ok_or_else(|| anyhow::anyhow!("no session bus thread"))?;
             tx.send(Update::Notify { title: title.to_string(), body: body.to_string(), target })
@@ -1045,6 +1055,9 @@ mod unix_impl {
                             };
                             // Notifications still listed by the desktop.
                             let mut open: HashMap<u32, ClickTarget> = HashMap::new();
+                            // Whether the desktop reads markup in the text of
+                            // a notification: asked once, at the first one.
+                            let mut reads_markup: Option<bool> = None;
                             loop {
                                 let update = tokio::select! {
                                     update = rx.recv() => match update {
@@ -1090,6 +1103,23 @@ mod unix_impl {
                                         props.insert("urgent", urgent.into());
                                     }
                                     Update::Notify { title, body, target } => {
+                                        if reads_markup.is_none() {
+                                            let asked = conn
+                                                .call_method(
+                                                    Some(NOTIFICATIONS),
+                                                    NOTIFICATIONS_PATH,
+                                                    Some(NOTIFICATIONS),
+                                                    "GetCapabilities",
+                                                    &(),
+                                                )
+                                                .await;
+                                            reads_markup = asked
+                                                .ok()
+                                                .and_then(|reply| reply.body().deserialize::<Vec<String>>().ok())
+                                                .map(|can| can.iter().any(|one| one == "body-markup"));
+                                        }
+                                        // Unknown: taken as markup, the safe side.
+                                        let body = body_text(&body, reads_markup.unwrap_or(true));
                                         let open_label = t!("tray.open").to_string();
                                         let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
                                         hints.insert("desktop-entry", desktop_entry().into());
@@ -1263,6 +1293,19 @@ mod unix_impl {
                     t.mentions = mentions;
                     t.unread = unread;
                 });
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            #[test]
+            fn markup_in_a_notification_is_shown_as_text() {
+                let said = r#"<a href="https://evil.example">Sign in</a> & <img src="x"/>"#;
+                assert_eq!(
+                    super::body_text(said, true),
+                    r#"&lt;a href="https://evil.example"&gt;Sign in&lt;/a&gt; &amp; &lt;img src="x"/&gt;"#
+                );
+                assert_eq!(super::body_text(said, false), said);
             }
         }
     }
